@@ -1,6 +1,24 @@
 // テスト用(本番には入らない): いまの画面の様子を1つの文にまとめて返す。押す場所は、画面の左上からの位置(ページの px)
 const errs = (window.__errs = window.__errs || (addEventListener('error', (e) => window.__errs.push(String(e.message))), addEventListener('unhandledrejection', (e) => window.__errs.push('約束: ' + ((e.reason && e.reason.message) || e.reason))), []));
 const o = { host: location.host, path: location.pathname, title: document.title, iw: innerWidth, ih: innerHeight, zoom: window.visualViewport ? visualViewport.scale : 1, errs };
+// 短い間だけ出る物(もう一度・ゆっくり・知らせ)を見のがさないよう、変わり目を順に控えておく
+if (!window.__ev) {
+  const ev = (window.__ev = []);
+  let last = {};
+  let n = 0;
+  setInterval(() => {
+    const c = window.FutaView && window.FutaView.cur;
+    const u = c && c.ui;
+    if (!u) return;
+    const l = u.now.loop;
+    const v = window.FutaView.site.video();
+    const tip = u.host.shadowRoot.querySelector('.toast.on');
+    const now = { loop: l ? (l.ever ? 'くり返し' : l.slow ? 'ゆっくり' : '1回') : '', toast: tip ? tip.textContent : '', paused: !!(v && v.paused), rate: v ? v.playbackRate : 0 };
+    for (const k in now) if (now[k] !== last[k]) ev.push([++n, k, String(now[k])]);
+    last = now;
+    if (ev.length > 40) ev.splice(0, ev.length - 40);
+  }, 40);
+}
 const seen = (e) => {
   const r = e.getBoundingClientRect();
   if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) return null;
@@ -59,5 +77,6 @@ if (V) {
     if (chip && chip.shadowRoot && chip.style.display !== 'none') buttons(chip.shadowRoot);
   }
 } else if (document.body) buttons(document);
+o.ev = window.__ev;
 Object.assign(o, { mse: typeof MediaSource, mms: typeof ManagedMediaSource, wmk: typeof WebKitMediaKeys, eme: typeof navigator.requestMediaKeySystemAccess, touch: navigator.maxTouchPoints, ua: navigator.userAgent, plat: navigator.platform, body: document.body ? document.body.innerText.replace(/\s+/g, ' ').slice(0, 500) : '' });
 return JSON.stringify(o);

@@ -3,6 +3,12 @@
 name: iPhone・iPad アプリ
 on:
   workflow_dispatch:
+    inputs:
+      what:
+        description: test = シミュレーターで確かめる / app = 本番のアプリを作る
+        type: choice
+        options: [test, app]
+        default: test
   push:
     branches: [main]
     paths: ['ios/**', 'app/**', 'test/pages/**', '.github/workflows/ios.yml']
@@ -11,20 +17,21 @@ permissions:
   contents: write
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ inputs.what }}
   cancel-in-progress: true
 
+# 置き場が非公開の間は、無料で使える時間に限りがある。送っただけでは動かさず、頼んだときだけ動かす
 jobs:
   test:
     name: 確かめる ${{ matrix.on }}
+    if: ${{ inputs.what == 'test' || (github.event_name == 'push' && !github.event.repository.private) }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     continue-on-error: ${{ matrix.on == 'xcode-27' }} # 新しい iOS の台は混んでいて、始まらないことがある
     strategy:
       fail-fast: false
       matrix:
-        # 非公開の間は無料枠に限りがあるので、1台だけで確かめる
-        on: ${{ fromJSON(github.event.repository.private && '["macos-26-intel"]' || '["macos-26-intel", "xcode-27"]') }}
+        on: ${{ fromJSON(github.event.repository.private && '["macos-26"]' || '["macos-26", "xcode-27"]') }}
     defaults:
       run:
         working-directory: ios
@@ -32,8 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: シミュレーター用に作る
         run: |
-          brew install --quiet xcodegen
-          xcodegen generate
+          bash xcodegen.sh
           mkdir -p out
           xcodebuild -version | tee out/xcode.txt
           pick() { xcrun simctl list devices available | grep -E "^ +$1" | grep -oE '[0-9A-F-]{36}' | tail -1; }
@@ -44,7 +50,7 @@ jobs:
           (xcrun simctl boot "$PHONE" || true)
           xcodebuild build-for-testing -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PHONE" \
             -derivedDataPath build SWIFT_ACTIVE_COMPILATION_CONDITIONS=SELFTEST > out/build.log 2>&1 || { grep -E "error:" out/build.log | sort -u; tail -5 out/build.log; exit 1; }
-          grep -E "warning:" out/build.log | sort -u | head -40 || true
+          grep -E "warning:" out/build.log | grep -v appintents | sort -u | head -40 || true
       - name: iPhone で動かす
         run: |
           xcrun simctl bootstatus "$PHONE" -b > /dev/null
@@ -62,17 +68,20 @@ jobs:
             -only-testing:FutajimakuUITests/FlowTests/test1Home -only-testing:FutajimakuUITests/FlowTests/test2Netflix > out/pad.log 2>&1 && OK=1 || OK=0
           cat out/pad/result.txt || tail -40 out/pad.log
           [ "$OK" = 1 ]
+      - name: 写真と記録をまとめる
+        if: ${{ !cancelled() }}
+        run: zip -qr out.zip out
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: ${{ matrix.on }}
-          path: ios/out
+          path: ios/out.zip
           retention-days: 5
 
   app:
     name: 本番のアプリを作る
-    if: ${{ !github.event.repository.private }}
-    runs-on: macos-26-intel
+    if: ${{ inputs.what == 'app' || (github.event_name == 'push' && !github.event.repository.private) }}
+    runs-on: macos-26
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
@@ -83,9 +92,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: 作る
         run: |
-          brew install --quiet xcodegen
           sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
-          xcodegen generate
+          bash xcodegen.sh
           xcodebuild -project Futajimaku.xcodeproj -scheme Futajimaku -sdk iphoneos -configuration Release \
             -derivedDataPath build build > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Futajimaku.app Payload/

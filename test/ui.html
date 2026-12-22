@@ -115,6 +115,16 @@
     btn('次の文').click();
     ok('次の文', take(), 'seek 19.90');
 
+    T.play = false;
+    go(13);
+    btn('次の文').click();
+    ui.tick();
+    ok('止めたまま次の文=その文がすぐ読める', [take(), la()], ['seek 20.05', 'Are you serious?']);
+    btn('1つ前の文').click();
+    ui.tick();
+    ok('止めたまま前の文', [take(), la()], ['seek 12.05', 'Then just spit it out.']);
+    T.play = true;
+
     // 画面の2回タップ
     const W = innerWidth;
     go(13);

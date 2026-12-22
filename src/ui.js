@@ -122,6 +122,11 @@ svg .f { fill: currentColor; }
 .side.left { left: max(10px, calc(var(--l) - 42px)); }
 .side.right { right: max(10px, calc(var(--r) - 42px)); }
 .bars .side, .side:active, .wake .side { opacity: 1; }
+/* iPhone の横向き: 画面の横のまん中にはカメラの穴がある。そのすぐ下に置き、字幕の行とも重ねない */
+@media (min-aspect-ratio: 8/5) {
+  .side { bottom: calc(var(--b) + 54px); }
+  .subs { left: max(calc(var(--l) + 18px), 74px); right: max(calc(var(--r) + 18px), 74px); }
+}
 .round { width: 58px; height: 58px; border-radius: 50%; background: rgba(20,20,20,.58); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 9.5px; font-weight: 700; line-height: 1.1; }
 .round:active { background: rgba(255,255,255,.3); }
 .round.lit { background: var(--accent); color: #1a1408; opacity: 1; }
@@ -431,7 +436,7 @@ svg .f { fill: currentColor; }
       const t = ad.time();
       if (!us.length) return ad.seek(Math.max(0, t + d * 5));
       const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, t);
-      if (u) ad.seek(Math.max(0, u.s - 0.1));
+      if (u) ad.seek(Math.max(0, u.s + (ad.playing() ? -0.1 : 0.05))); // 止めたまま送るときは、その文がすぐ読める所へ
       shown = '';
       if (barsOn()) bars(true, !ad.playing());
     }

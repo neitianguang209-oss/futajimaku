@@ -4,7 +4,7 @@
   'use strict';
   const EN = ['I told you the ferry leaves at six.', 'And I told you I can’t figure out this map.', 'Give me that. You’re holding it upside down.', 'Oh. That explains the mountains.', 'Yeah.', 'We should have asked someone back at the station.', 'It’s not too late to turn around.', 'Look, there’s a light over there.', 'Do you think anyone is still awake?', 'Yeah.', 'Then let’s get going before it rains.', 'You always say that right before it starts pouring down on the two of us.'];
   const JA = ['船は6時発だと言ったでしょ', 'だから、この地図が読めないんだって', '貸して。上下が逆さまだよ', 'どうりで山が変だと思った', 'うん', '駅で誰かに聞けばよかったね', '今からでも引き返せるよ', '見て、あそこに明かりが', 'まだ誰か起きてるかな', 'うん', 'じゃあ、雨が降る前に行こう', '君がそう言うと、いつも\n土砂降りになるんだ'];
-  const cues = (lang) => Array.from({ length: 190 }, (_, i) => [3 * i + 0.5, 3 * i + 3.1, (lang === 'ja' ? JA : EN)[i % 12]]);
+  const cues = (lang) => Array.from({ length: 73 }, (_, i) => [8 * i + 0.5, 8 * i + 7.6, (lang === 'ja' ? JA : EN)[i % 12]]);
   const p2 = (n) => String(Math.floor(n)).padStart(2, '0');
   const clock = (t) => p2(t / 3600) + ':' + p2((t / 60) % 60) + ':' + p2(t % 60) + '.' + String(Math.round((t % 1) * 1000)).padStart(3, '0');
   const vtt = (cs) => 'WEBVTT\n\n' + cs.map(([s, e, t], i) => i + 1 + '\n' + clock(s) + ' --> ' + clock(e) + ' position:50.00%,middle align:middle size:80.00% line:84.67% \n<c.bg_transparent>' + t + '</c.bg_transparent>\n').join('\n');

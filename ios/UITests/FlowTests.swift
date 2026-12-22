@@ -2,11 +2,13 @@ import UIKit
 import XCTest
 
 /// クラウドの iPhone・iPad で、本物の指の動きをまねて確かめる。
-/// 画面の様子は、アプリ(Demo.swift)が書き出す state.json を読む。結果は ios/out/<phone|pad>/ に置く
+/// 画面の様子は、アプリ(Demo.swift)が書き出す state.json を読む。結果は ios/out/<phone|pad>/ に置く。
+/// クラウドの Mac は遅く、押すまでに何秒もかかることがある。短い間だけ出る物は「変わり目の記録」(ev)で確かめ、帯のボタンは動画を止めてから押す
 final class FlowTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
     private static var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private static var out: String { root + "/ios/out/" + (phone ? "phone" : "pad") }
+    private static var fails = 0
     private var file: String { FlowTests.out + "/state.json" }
     private var app: XCUIApplication!
 
@@ -39,10 +41,18 @@ final class FlowTests: XCTestCase {
         func b(_ k: String) -> Bool { p[k] as? Bool ?? false }
         func on(_ k: String) -> Bool { o[k] as? Bool ?? false }
         var wide: Bool { (o["w"] as? Double ?? 0) > (o["h"] as? Double ?? 0) }
-        var calls: [[Any]] { o["calls"] as? [[Any]] ?? [] }
-        func called(_ name: String) -> Int { calls.filter { $0.first as? String == name }.count }
+        var buttons: [String: [Double]] { p["btn"] as? [String: [Double]] ?? [:] }
+        var words: [[Any]] { p["w"] as? [[Any]] ?? [] }
         /// 2つの字幕がそろって出ている
         var ready: Bool { b("ui") && !s("a").isEmpty && !s("b").isEmpty }
+        var both: Bool { !s("A").isEmpty && !s("B").isEmpty }
+        /// 変わり目の記録: [番号, 何が, どうなった]
+        var ev: [[Any]] { p["ev"] as? [[Any]] ?? [] }
+        var mark: Int { (ev.last?.first as? NSNumber)?.intValue ?? 0 }
+        /// mark より後に、key が value になったことがある(いまは戻っていてもよい)
+        func did(_ key: String, _ value: String, _ mark: Int) -> Bool {
+            ev.contains { ($0[0] as? NSNumber)?.intValue ?? 0 > mark && $0[1] as? String == key && $0[2] as? String == value }
+        }
     }
 
     private var now: Now {
@@ -73,17 +83,19 @@ final class FlowTests: XCTestCase {
             pause(0.15)
         }
         let d = (try? JSONSerialization.data(withJSONObject: now.o, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "様子が読めない"
-        log("× " + name + "\n    " + d.prefix(2600))
-        shot("fail-" + String(name.prefix(20)))
+        FlowTests.fails += 1
+        log("× \(name) (写真 fail-\(FlowTests.fails))\n    \(d.prefix(2600))")
+        shot("fail-\(FlowTests.fails)")
         XCTFail(name)
         return false
     }
 
+    /// 写真の名前は英数字だけにする(日本語や記号があると、受け渡しでつまずく)
     private func shot(_ name: String) {
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: FlowTests.out + "/" + name.replacingOccurrences(of: "/", with: "_") + ".png"))
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: FlowTests.out + "/" + name + ".png"))
     }
 
-    /// ページの中の位置(px)を、画面の位置に直して押す
+    /// ページの中の位置(px)を、画面の位置に直す
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate {
         let v = now
         let f = v.o["web"] as? [Double] ?? [0, 0, 1, 1]
@@ -92,34 +104,43 @@ final class FlowTests: XCTestCase {
     }
 
     private func press(_ label: String) {
-        guard let p = (now.p["btn"] as? [String: [Double]])?[label] else {
+        guard let p = now.buttons[label] else {
             log("× ボタンが無い: " + label)
             return XCTFail("ボタンが無い: " + label)
         }
         point(p[0], p[1]).tap()
     }
 
-    private func press(word: String) {
-        for w in now.p["w"] as? [[Any]] ?? [] where w[0] as? String == word {
-            return point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
-        }
-        log("× 単語が無い: " + word)
-        XCTFail("単語が無い: " + word)
-    }
-
-    /// 画面のまん中(字幕やボタンの無い所)。帯を出し入れする
+    /// 画面のまん中(字幕やボタンの無い所)
     private func empty() -> XCUICoordinate { point(now.n("iw") * 0.5, now.n("ih") * 0.2) }
 
-    private func bars(_ on: Bool) {
-        if now.b("bars") != on { empty().tap() }
-        see(on ? "まん中を押すと、帯が出る" : "帯が消える", 6) { $0.b("bars") == on }
+    /// 新しい文が出た所まで待つ(押すまでに、文が終わってしまわないように)
+    private func fresh() {
+        let a = now.s("A")
+        let end = Date().addingTimeInterval(22)
+        while Date() < end {
+            let x = now.s("A")
+            if !x.isEmpty, x != a { return }
+            pause(0.1)
+        }
+    }
+
+    /// まん中を2回押して止める。帯は出たままになるので、あわてずに押せる
+    private func hold() {
+        if !now.b("paused") { empty().doubleTap() } else if !now.b("bars") { empty().tap() }
+        see("まん中を2回押すと止まり、帯が出たままになる", 8) { $0.b("paused") && $0.b("bars") }
+    }
+
+    private func resume() {
+        press("再生・一時停止")
+        see("まん中のボタンで、続きから流れる", 8) { !$0.b("paused") }
     }
 
     // MARK: 確かめること
 
     func test1Home() {
         start([:])
-        see("ホームが出る", 40) { $0.s("body").contains("作品") || ($0.p["btn"] as? [String: Any])?["YouTubeを開く"] != nil }
+        see("ホームが出る", 40) { $0.buttons["YouTubeを開く"] != nil }
         pause(1.5)
         shot("home")
         see("ホームで台本の間違いが無い", 1) { ($0.p["errs"] as? [Any])?.isEmpty == true }
@@ -135,31 +156,27 @@ final class FlowTests: XCTestCase {
     func test2Netflix() {
         start(["FUTA_FAKE": "1", "FUTA_OPEN": "https://www.netflix.com/watch/81000001"])
         guard see("Netflix の形のページで、自動で開いて字幕が2つ出る", 60, { $0.ready }) else { return }
-        if FlowTests.phone {
-            see("横向きになり、帯が消える") { $0.wide && $0.on("watching") }
-            see("画面いっぱいに広がる") { v in
-                let f = v.o["web"] as? [Double] ?? []
-                return f.count == 4 && f[0] == 0 && f[1] == 0 && f[2] == v.o["w"] as? Double
-            }
+        if FlowTests.phone { see("横向きになり、帯が消える") { $0.wide && $0.on("watching") } }
+        see("画面いっぱいに広がる") { v in
+            let f = v.o["web"] as? [Double] ?? []
+            return f.count == 4 && f[0] == 0 && f[1] == 0 && f[2] == v.o["w"] as? Double && f[3] == v.o["h"] as? Double
         }
-        see("英語と日本語が並ぶ") { !$0.s("A").isEmpty && !$0.s("B").isEmpty }
+        see("英語と日本語が並ぶ") { $0.both }
         see("サイトの字幕は隠れている") { $0.b("hideSite") }
+        let zoom = now.n("zoom")
         shot("nf-1")
         flow("nf")
-        // 日本語を隠して、押すと出す
-        bars(true)
-        shot("nf-bars")
+        // ここからは、止めたまま。日本語を隠して、押すと出す
         press("英だけ")
         see("日本語が隠れる") { !$0.s("A").isEmpty && $0.s("B").isEmpty }
         shot("nf-hide")
         press("日本語を見る")
-        see("押すと、日本語が出る", 4) { !$0.s("B").isEmpty }
+        see("押すと、日本語が出る") { $0.both }
+        press("次の文")
         see("次の文では、また隠れる") { !$0.s("A").isEmpty && $0.s("B").isEmpty }
-        bars(true)
         press("英＋日")
-        see("2つ出る形に戻る") { !$0.s("A").isEmpty && !$0.s("B").isEmpty }
+        see("2つ出る形に戻る") { $0.both }
         // 設定・一覧
-        bars(true)
         press("設定")
         see("設定が開く") { $0.s("panel") == "設定" }
         pause(0.6)
@@ -167,73 +184,91 @@ final class FlowTests: XCTestCase {
         let size = now.n("size")
         press("特大")
         see("字が大きくなる") { $0.n("size") > size * 1.2 }
+        shot("nf-big")
         press("中")
         press("閉じる")
         see("設定が閉じる") { $0.s("panel").isEmpty }
-        bars(true)
+        hold()
         press("字幕の一覧")
         see("一覧が開く") { $0.s("panel") == "字幕の一覧" }
         pause(0.8)
         shot("nf-list")
+        // 見出しの下に隠れている行もあるので、画面のまん中にいちばん近い行を選ぶ
+        let mid = now.n("ih") * 0.55
+        if let row = now.buttons.filter({ $0.key.count > 22 }).min(by: { abs($0.value[1] - mid) < abs($1.value[1] - mid) })?.key {
+            press(row)
+            see("一覧の行を押すと、その場面から流れる") { !$0.b("paused") && row.hasPrefix(String($0.s("A").prefix(12))) }
+        }
         press("閉じる")
         see("一覧が閉じる") { $0.s("panel").isEmpty }
-        see("ページは拡大も移動もしていない") { abs($0.n("zoom") - 1) < 0.01 || !FlowTests.phone }
+        see("ページは拡大も移動もしていない") { abs($0.n("zoom") - zoom) < 0.01 }
         if !FlowTests.phone {
-            XCUIDevice.shared.orientation = .portrait
-            pause(3)
-            see("iPad のたて向きでも出る") { $0.ready && !$0.wide }
-            shot("nf-tall")
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(3)
             see("iPad のよこ向きでも出る") { $0.ready && $0.wide }
             shot("nf-wide")
             XCUIDevice.shared.orientation = .portrait
-            pause(2)
+            pause(3)
+            see("iPad のたて向きでも出る") { $0.ready && !$0.wide }
         }
-        bars(true)
+        hold()
         press("戻る")
         see("戻ると、字幕の画面が閉じて帯が出る") { !$0.b("ui") && !$0.on("watching") }
         see("台本の間違いが無い", 1) { ($0.p["errs"] as? [Any])?.isEmpty == true }
     }
 
-    /// どのサービスでも同じ、指の動き
+    /// どのサービスでも同じ、指の動き。終わりは「止めたまま・帯が出たまま」
     private func flow(_ name: String) {
         // もう一度
-        let before = now.called("seek")
+        fresh()
+        var m = now.mark
         press("もう一度")
-        see("もう一度: 文の頭へ戻る", 4) { $0.called("seek") > before && $0.s("loop") == "1回" }
-        pause(1.1)
+        see("もう一度: 文の頭から", 6) { $0.did("loop", "1回", m) }
+        pause(0.8)
+        m = now.mark
         press("もう一度")
-        see("続けて押すと、ゆっくり", 4) { $0.s("loop") == "ゆっくり" && abs($0.n("rate") - 0.7) < 0.01 }
+        see("続けて押すと、ゆっくり", 6) { $0.did("loop", "ゆっくり", m) && $0.did("rate", "0.7", m) }
         shot(name + "-slow")
-        see("その文が終わると、もとの速さに戻る") { $0.s("loop").isEmpty && $0.n("rate") == 1 }
+        see("その文が終わると、もとの速さに戻る", 25) { $0.s("loop").isEmpty && $0.n("rate") == 1 }
         // 長く押すと、くり返す
-        if let p = (now.p["btn"] as? [String: [Double]])?["もう一度"] {
+        if let p = now.buttons["もう一度"] {
             point(p[0], p[1]).press(forDuration: 0.9)
-            see("長く押すと、同じ文をくり返す", 4) { $0.s("loop") == "くり返し" }
+            see("長く押すと、同じ文をくり返す", 6) { $0.s("loop") == "くり返し" }
             pause(1)
             press("もう一度")
-            see("もう1回押すと、やめる", 4) { $0.s("loop").isEmpty }
+            see("もう1回押すと、やめる", 6) { $0.s("loop").isEmpty }
         }
         // 単語
-        see("「figure」の文が来る", 45) { ($0.p["w"] as? [[Any]])?.contains { $0[0] as? String == "figure" } == true }
-        press(word: "figure")
-        see("単語を押すと、止まって意味が出る", 6) { $0.b("paused") && $0.s("card").contains("figure") }
-        see("この場面での意味が出る", 6) { $0.s("card").contains("分かる") }
+        fresh()
+        guard let w = now.words.max(by: { ($0[0] as? String ?? "").count < ($1[0] as? String ?? "").count }), let text = w[0] as? String else {
+            log("× 単語が無い")
+            return XCTFail("単語が無い")
+        }
+        point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
+        see("単語を押すと、止まって意味が出る", 8) { $0.b("paused") && $0.s("card").contains(text) }
+        see("この場面での意味が出る", 8) { $0.s("card").contains("分かる") }
         shot(name + "-word")
         press("閉じる")
-        see("閉じると、続きから流れる", 5) { !$0.b("paused") && $0.s("card").isEmpty }
+        see("閉じると、続きから流れる", 8) { !$0.b("paused") && $0.s("card").isEmpty }
         // 2回つづけて押すと、前の文・次の文
-        let t = now.n("t")
+        m = now.mark
         point(now.n("iw") * 0.8, now.n("ih") * 0.3).doubleTap()
-        see("右を2回押すと、次の文へ", 4) { $0.s("toast") == "次の文" || $0.n("t") > t + 1.5 }
+        see("右を2回押すと、次の文へ", 6) { $0.did("toast", "次の文", m) }
         // 位置の棒
-        bars(true)
+        hold()
+        shot(name + "-bars")
         if let s = now.p["seek"] as? [Double] {
             point(s[0] + s[2] * 0.2, s[1]).press(forDuration: 0.1, thenDragTo: point(s[0] + s[2] * 0.5, s[1]))
-            see("棒を引くと、その場所へ移る", 5) { abs($0.n("t") - 295) < 25 }
+            see("棒を引くと、その場所へ移る", 8) { abs($0.n("t") / max($0.n("dur"), 1) - 0.48) < 0.06 }
         }
-        see("移った先でも、2つ並ぶ") { !$0.s("A").isEmpty && !$0.s("B").isEmpty }
+        press("次の文")
+        see("止めたまま次の文へ送っても、2つ並ぶ") { $0.both && $0.b("paused") }
+        // 流して、また止める
+        resume()
+        see("移った先でも、2つ並んで流れる") { $0.both && !$0.b("paused") }
+        hold()
+        press("次の文")
+        see("次の文で止まっている") { $0.both && $0.b("paused") }
     }
 
     func test3Prime() {
@@ -244,10 +279,9 @@ final class FlowTests: XCTestCase {
         // 再生ボタンは、サイトのボタン(左上にある)
         app.webViews.buttons["再生"].firstMatch.tap()
         guard see("プライムの形のページで、自動で開いて字幕が2つ出る", 40, { $0.ready }) else { return }
-        see("英語と日本語が並ぶ") { !$0.s("A").isEmpty && !$0.s("B").isEmpty }
+        see("英語と日本語が並ぶ") { $0.both }
         shot("pv-1")
         flow("pv")
-        bars(true)
         press("戻る")
         see("戻ると閉じる") { !$0.b("ui") && !$0.on("watching") }
     }
@@ -271,7 +305,7 @@ final class FlowTests: XCTestCase {
     func test5YouTube() throws {
         start(["FUTA_OPEN": "https://m.youtube.com/watch?v=" + (ProcessInfo.processInfo.environment["FUTA_YT"] ?? "arj7oStGLkU")])
         let end = Date().addingTimeInterval(75)
-        while Date() < end, !now.ready { pause(0.5) }
+        while Date() < end, !now.ready, !now.s("body").contains("bot ではない") { pause(0.5) }
         shot("yt-1")
         note("YouTube")
         if !now.ready {
@@ -279,9 +313,9 @@ final class FlowTests: XCTestCase {
             throw XCTSkip("YouTube で字幕がそろわなかった")
         }
         log("○ 本物の YouTube で、自動で開いて字幕が2つ出る")
-        see("英語と日本語が並ぶ", 40) { !$0.s("A").isEmpty && !$0.s("B").isEmpty }
+        see("英語と日本語が並ぶ", 40) { $0.both }
         shot("yt-2")
-        bars(true)
+        hold()
         shot("yt-bars")
         press("戻る")
         see("戻ると、ふつうのページに戻る") { !$0.b("ui") && !$0.on("watching") }
@@ -293,7 +327,7 @@ final class FlowTests: XCTestCase {
     func test6Sites() {
         for (name, url) in [("netflix", "https://www.netflix.com/browse"), ("prime", "https://www.amazon.co.jp/gp/video/storefront")] {
             start(["FUTA_OPEN": url])
-            pause(22)
+            pause(16)
             shot("site-" + name)
             note(name)
             if name == "netflix" { see("Netflix の画面で、動画を受け取る部品がある", 3) { $0.s("mse") == "function" } }
