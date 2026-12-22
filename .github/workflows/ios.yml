@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-26-intel, xcode-27]
+        # 非公開の間は無料枠に限りがあるので、1台だけで確かめる
+        on: ${{ fromJSON(github.event.repository.private && '["macos-26-intel"]' || '["macos-26-intel", "xcode-27"]') }}
     defaults:
       run:
         working-directory: ios
@@ -70,6 +71,7 @@ jobs:
 
   app:
     name: 本番のアプリを作る
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-26-intel
     timeout-minutes: 20
     env:
