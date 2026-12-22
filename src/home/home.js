@@ -1,0 +1,397 @@
+// ホーム: サービスを選ぶ・探す・続きから見る・保存した表現を見返す。
+// 専用アプリの中でも、ふつうのブラウザでも同じページ(ブラウザでは、保存した表現だけが使える)。
+(function () {
+  'use strict';
+  const SB = 'https://gzayrjlhruhvklsidraw.supabase.co';
+  const PK = 'sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL'; // 公開してよいキー(合言葉が無ければ何も読めない)
+  const IPA = 'https://github.com/neitianguang209-oss/futajimaku/releases/download/ios/futajimaku.ipa';
+  const NAMES = { youtube: 'YouTube', netflix: 'Netflix', prime: 'プライム' };
+  const port = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome;
+  const native = (name, body) => (port ? port.postMessage({ name, body: body || null }) : Promise.reject(new Error('専用アプリの中で使えます')));
+
+  const store = {
+    get(k, d) {
+      try {
+        const v = localStorage.getItem('futajimaku:' + k);
+        return v === null ? d : JSON.parse(v);
+      } catch (e) {
+        return d;
+      }
+    },
+    set(k, v) {
+      try {
+        localStorage.setItem('futajimaku:' + k, JSON.stringify(v));
+      } catch (e) {}
+    },
+  };
+
+  let info = null; // アプリからの知らせ(ブラウザでは null)
+  let words = store.get('words', []);
+  let cloud = store.get('watch', []);
+  let known = false; // 「覚えた」のほうを見ているか
+  let mask = store.get('mask', false);
+  let max = 30;
+  let loaded = false;
+  let fail = '';
+  const opened = new Set();
+
+  /* ---------- 部品 ---------- */
+
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'style') e.style.cssText = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(3)) if (c !== null && c !== undefined && c !== false) e.append(c);
+    return e;
+  }
+  const PATH = {
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    gear: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+    sound: '<path d="M5 9.5v5h3.5L13 18V6L8.5 9.5zM16 9.2a4 4 0 010 5.6"/>',
+    link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+  };
+  function icon(n, s) {
+    const t = document.createElement('template');
+    t.innerHTML = '<svg viewBox="0 0 24 24" width="' + (s || 22) + '" height="' + (s || 22) + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + PATH[n] + '</svg>';
+    return t.content.firstChild;
+  }
+  const ib = (n, label, on, cls) => h('button', { class: 'ib ' + (cls || ''), type: 'button', 'aria-label': label, onclick: on }, icon(n));
+
+  let toastT = 0;
+  function toast(text, undo) {
+    document.querySelectorAll('.toast').forEach((x) => x.remove());
+    const e = h('div', { class: 'toast', role: 'status' }, h('span', null, text), undo && h('button', { type: 'button', onclick: () => (e.remove(), undo()) }, '元に戻す'));
+    document.body.append(e);
+    clearTimeout(toastT);
+    toastT = setTimeout(() => e.remove(), undo ? 6000 : 2600);
+  }
+  const say = (e) => toast(/[ぁ-ん一-龠]/.test((e && e.message) || '') ? e.message : 'うまくいきませんでした');
+
+  /* ---------- 裏側 ---------- */
+
+  const key = () => window.Aikotoba.get();
+  async function api(action, args) {
+    let r;
+    try {
+      r = await fetch(SB + '/rest/v1/rpc/futa_api', { method: 'POST', headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_key: key(), p_action: action, p_args: args || {} }) });
+    } catch (e) {
+      throw new Error('つながりませんでした');
+    }
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(/bad key/.test((j && j.message) || '') ? '合言葉が古くなっています' : 'いまは保存先につながりません');
+    return j;
+  }
+  async function pull() {
+    if (!key()) return;
+    try {
+      const j = await api('load');
+      words = j.words || [];
+      cloud = j.watch || [];
+      store.set('words', words);
+      store.set('watch', cloud);
+      loaded = true;
+      fail = '';
+    } catch (e) {
+      fail = e.message;
+    }
+    paint();
+  }
+
+  /* ---------- 開く ---------- */
+
+  const FIND = {
+    youtube: (q) => 'https://m.youtube.com/results?search_query=' + q,
+    netflix: (q) => 'https://www.netflix.com/search?q=' + q,
+    prime: (q) => (info && info.primeOther ? 'https://www.primevideo.com/search/?phrase=' + q : 'https://www.amazon.co.jp/s?i=instant-video&k=' + q),
+  };
+  function go(service, url) {
+    store.set('last', service);
+    if (!port) return void window.open(url || FIND[service](''), '_blank', 'noopener');
+    native('open', { service, ...(url ? { url } : {}) }).catch(say);
+  }
+  function sceneUrl(x, t) {
+    const s = Math.max(0, Math.floor(t || 0));
+    if (x.service === 'youtube') return 'https://m.youtube.com/watch?v=' + encodeURIComponent(x.video) + (s > 5 ? '&t=' + s + 's' : '');
+    if (x.service === 'netflix') return 'https://www.netflix.com/watch/' + encodeURIComponent(x.video) + (s ? '?t=' + s : '');
+    const u = new URL(x.url);
+    u.searchParams.set('autoplay', '1');
+    if (s) u.searchParams.set('t', String(s));
+    return u.href;
+  }
+
+  /* ---------- 画面 ---------- */
+
+  const box = document.getElementById('app');
+  box.className = 'main';
+  const q = h('input', { type: 'search', placeholder: '作品・動画を探す', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', 'aria-label': '作品・動画を探す', oninput: () => paintSites() });
+  const clear = ib('close', '消す', () => {
+    q.value = '';
+    paintSites();
+    q.focus();
+  });
+  const find = h('form', { class: 'find', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    q.blur();
+    const s = q.value.trim();
+    const last = store.get('last', 'youtube');
+    if (s) go(last, FIND[last](encodeURIComponent(s)));
+  } }, icon('search', 20), q, clear);
+  const sites = h('div', { class: 'sites' });
+  const clip = h('div');
+  const cont = h('section');
+  const list = h('section');
+  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, cont, list);
+
+  function paintSites() {
+    const s = q.value.trim();
+    clear.style.visibility = q.value ? '' : 'hidden';
+    sites.replaceChildren(
+      ...Object.keys(NAMES).map((k) =>
+        h('button', { class: 'site ' + k, type: 'button', 'aria-label': NAMES[k] + (s ? 'で探す' : 'を開く'), onclick: () => go(k, s ? FIND[k](encodeURIComponent(s)) : port ? null : { youtube: 'https://m.youtube.com/', netflix: 'https://www.netflix.com/browse', prime: 'https://www.amazon.co.jp/gp/video/storefront' }[k]) },
+          h('span', { class: 'tile' }, k === 'youtube' ? icon('play', 24) : k === 'netflix' ? 'N' : 'P'),
+          h('span', null, NAMES[k], h('small', null, s ? 'で探す' : '開く'))),
+      ),
+    );
+    clip.replaceChildren(info && info.clip && !s ? h('button', { class: 'clip', type: 'button', onclick: () => native('clip').then((ok) => ok || toast('コピーした中に、開ける動画のリンクがありません'), say) }, icon('link', 18), 'コピーした動画のリンクを開く') : '');
+  }
+
+  const time = (x) => (typeof x.at === 'number' ? x.at * 1000 : Date.parse(x.updated_at) || 0);
+  function watching() {
+    const m = new Map();
+    for (const x of [...((info && info.watch) || []), ...cloud]) {
+      if (!NAMES[x.service] || !x.video) continue;
+      const k = x.service + '|' + x.video;
+      if (!m.has(k) || time(m.get(k)) < time(x)) m.set(k, x);
+    }
+    return [...m.values()].filter((x) => x.dur > 0 && x.t / x.dur < 0.95).sort((a, b) => time(b) - time(a)).slice(0, 8);
+  }
+  const left = (x) => {
+    const m = Math.max(1, Math.round((x.dur - x.t) / 60));
+    return 'あと' + (m >= 60 ? Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '') : m + '分');
+  };
+  function paintWatch() {
+    const xs = watching();
+    cont.replaceChildren();
+    if (!xs.length) return;
+    cont.append(
+      h('h2', null, '続きから'),
+      h('div', { class: 'card' }, xs.map((x) =>
+        h('div', { class: 'go ' + x.service },
+          h('button', { type: 'button', onclick: () => go(x.service, sceneUrl(x, x.service === 'youtube' ? x.t - 3 : 0)) },
+            h('span', { class: 'tile' }, x.service === 'youtube' ? icon('play', 19) : x.service === 'netflix' ? 'N' : 'P'),
+            h('span', { class: 'tx' }, h('span', { class: 't' }, x.title || NAMES[x.service]), h('span', { class: 'p' }, h('span', null, x.part || ''), h('span', null, left(x))), h('span', { class: 'b', style: 'display:block' }, h('i', { style: 'width:' + Math.round((x.t / x.dur) * 100) + '%' })))),
+          ib('close', '一覧から消す', () => {
+            if (info) info.watch = info.watch.filter((y) => y.service !== x.service || y.video !== x.video);
+            cloud = cloud.filter((y) => y.service !== x.service || y.video !== x.video);
+            store.set('watch', cloud);
+            paintWatch();
+            if (port) native('unwatch', { service: x.service, video: x.video }).catch(() => {});
+            if (key()) api('unwatch', { service: x.service, video: x.video }).catch(() => {});
+          })))),
+    );
+  }
+
+  function speak(t, lang) {
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(t);
+      u.lang = { en: 'en-US', ko: 'ko-KR', fr: 'fr-FR', es: 'es-ES', de: 'de-DE', zh: 'zh-CN' }[lang] || lang || 'en-US';
+      u.rate = 0.9;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  // 文の中の、押した語の所を太くする
+  function bold(line, word) {
+    const i = word ? line.toLowerCase().indexOf(word.toLowerCase()) : -1;
+    return i < 0 ? [line] : [line.slice(0, i), h('b', null, line.slice(i, i + word.length)), line.slice(i + word.length)];
+  }
+  const hms = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    const p = (n) => String(n).padStart(2, '0');
+    return s >= 3600 ? Math.floor(s / 3600) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60) : Math.floor(s / 60) + ':' + p(s % 60);
+  };
+  function change(x, v) {
+    x.known = v;
+    store.set('words', words);
+    paintWords();
+    api('known', { id: x.id, known: v }).catch(say);
+  }
+  function wordCard(x) {
+    const e = h('div', { class: 'word' + (opened.has(x.id) ? ' open' : '') });
+    const main = x.word ? x.base || x.word : x.line;
+    const mean = x.word ? x.here || x.mean : '';
+    e.append(
+      h('div', { class: 'hd' }, h('div', { class: 'w' + (x.word ? '' : ' long') }, main), ib('sound', '聞く', () => speak(x.word ? main + '. ' + x.line : x.line, x.lang))),
+      mean ? h('div', { class: 'm ja' }, mean) : '',
+      x.word && x.note ? h('div', { class: 'n ja' }, x.note) : '',
+      x.word && x.line ? h('div', { class: 'l' }, bold(x.line, x.word)) : '',
+      x.ja ? h('div', { class: 'j ja' }, x.ja) : '',
+      h('div', { class: 'ft' },
+        h('button', { class: 'src', type: 'button', onclick: () => go(x.service, sceneUrl(x, x.t - 2)), disabled: !NAMES[x.service] }, NAMES[x.service] ? icon('play', 17) : '', h('span', null, hms(x.t) + '　' + [x.title, x.part].filter(Boolean).join(' '))),
+        ib('check', known ? 'まだ覚えていないに戻す' : '覚えた', () => {
+          change(x, !x.known);
+          if (x.known) toast('「覚えた」に移しました', () => change(x, false));
+        }, x.known ? 'lit' : ''),
+        ib('trash', '消す', () => {
+          const i = words.indexOf(x);
+          words.splice(i, 1);
+          store.set('words', words);
+          paintWords();
+          api('unsave', { id: x.id }).catch(say);
+          toast('消しました', () => {
+            words.splice(i, 0, x);
+            store.set('words', words);
+            paintWords();
+            api('restore', { id: x.id }).catch(say);
+          });
+        })),
+    );
+    if (mask) e.addEventListener('click', (ev) => {
+      if (ev.target.closest('button')) return;
+      opened.has(x.id) ? opened.delete(x.id) : opened.add(x.id);
+      e.classList.toggle('open');
+    });
+    return e;
+  }
+  function paintWords() {
+    list.replaceChildren();
+    if (!key()) {
+      list.append(h('h2', null, 'はじめに'), h('div', { class: 'card note' }, h('b', null, '合言葉を1回だけ入れてください'), '単語の意味・日本語の字幕が無い動画の訳・表現の保存に使います。ほかのアプリと同じ合言葉です。', h('div', null, h('button', { class: 'btn main', type: 'button', onclick: login }, '合言葉を入れる'))));
+      return;
+    }
+    const mine = words.filter((x) => !!x.known === known);
+    const n = words.filter((x) => x.known).length;
+    list.className = mask ? 'mask' : '';
+    list.append(
+      h('h2', null, '保存した表現', h('span', null, String(words.length - n)),
+        n || known ? h('button', { class: 'pill' + (known ? ' on' : ''), type: 'button', onclick: () => ((known = !known), (max = 30), paintWords()) }, '覚えた ' + n) : '',
+        words.length ? h('button', { class: 'pill' + (mask ? ' on' : ''), style: n || known ? 'margin-left:0' : '', type: 'button', onclick: () => ((mask = !mask), opened.clear(), store.set('mask', mask), paintWords()) }, '日本語を隠す') : ''),
+      h('div', { class: 'card' },
+        mine.length
+          ? [...mine.slice(0, max).map(wordCard), mine.length > max ? h('button', { class: 'more', type: 'button', onclick: () => ((max += 60), paintWords()) }, 'もっと見る') : '']
+          : h('div', { class: 'note' }, fail && !words.length ? fail : known ? 'まだありません。' : words.length ? '全部覚えました。' : !loaded && !fail ? '読み込んでいます…' : '見ている途中で、字幕の単語を押して ☆ を押すと、ここにたまります。')),
+    );
+  }
+  function paint() {
+    paintSites();
+    paintWatch();
+    paintWords();
+  }
+
+  function login() {
+    return window.Aikotoba.ask({ app: 'ふたじまく' }).then((k) => {
+      if (!k) return;
+      toast('入りました');
+      pull();
+    });
+  }
+  window.addEventListener('aikotoba', (e) => {
+    if (port) native('key', { value: e.detail.key }).catch(() => {});
+    paint();
+  });
+
+  /* ---------- 設定と使い方 ---------- */
+
+  const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
+  const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
+  let sheet = null;
+  function closeSheet() {
+    if (sheet) sheet.remove();
+    sheet = null;
+    document.body.classList.remove('lock');
+  }
+  const set = (title, ...kids) => h('div', { class: 'set' }, h('h3', null, title), ...kids);
+  const fine = (t) => h('p', { class: 'fine' }, t);
+  function opts(xs, now, pick) {
+    const row = h('div', { class: 'row' });
+    for (const [v, label] of xs) row.append(h('button', { class: 'btn small' + (v === now ? ' on' : ''), type: 'button', onclick: (e) => ([...row.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)), pick(v)) }, label));
+    return row;
+  }
+  const HOW = [
+    ['作品を開くだけ', 'いつもどおり作品を選んで再生すると、英語と日本語の字幕が2つ出る画面に自動で変わります。'],
+    ['左の「もう一度」', '1回押すと今の文の頭から。もう1回押すと、その文だけゆっくり。すばやく続けて押すと1つ前の文。長押しで、やめるまでくり返し。'],
+    ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
+    ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
+    ['画面の左右を2回', '左は1つ前の文、右は次の文。まん中は止める・流す。'],
+    ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。'],
+  ];
+  const INSTALL = [
+    ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
+    ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
+    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。7日ごとの入れ直しは、同じ Wi-Fi にいれば自動です。'],
+  ];
+  const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
+
+  function openSheet() {
+    closeSheet();
+    const logs = (info && info.logs) || [];
+    const ver = h('p', null, info ? 'アプリ ' + info.app + '・中身 ' + info.ver : 'ブラウザで開いています');
+    sheet = h('div', { class: 'sheet' }, h('div', { class: 'main' },
+      h('header', { class: 'top' }, h('h1', null, '設定と使い方'), ib('close', '閉じる', closeSheet)),
+      h('h2', null, '使い方'), h('div', { class: 'card' }, h('div', { class: 'set' }, lines(HOW))),
+      h('h2', null, '設定'),
+      h('div', { class: 'card' },
+        set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
+        set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
+        info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
+          info.primeOther = v;
+          native('prime', { other: v }).catch(say);
+        }), fine('ふだんは amazon.co.jp。うまく開かないときだけ変えてみてください。')),
+        info && set('ログインからやり直す', h('div', { class: 'row' }, Object.keys(NAMES).map((k) => h('button', { class: 'btn small', type: 'button', onclick: () => confirm(NAMES[k] + ' のログインと控えを、このアプリから消します。次に開いたとき、ログインし直しになります。') && native('clear', { service: k }).then(() => toast(NAMES[k] + ' をまっさらにしました'), say) }, NAMES[k]))), fine('再生できなくなったときに。サービスの契約やほかの端末には何も起きません。')),
+        info && set('中身の更新', ver, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => native('update').then((r) => {
+          toast(r.changed ? '新しくしました' : 'いちばん新しい中身です');
+          if (r.changed) setTimeout(() => native('reload').catch(() => {}), 700);
+        }, say) }, '新しい中身を確かめる')), fine('サイトの作りが変わったときの直しは、アプリを開くたびに自動で届きます。')),
+        info && logs.length ? set('しらべた記録', h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => {
+          const p = e.currentTarget.closest('.set');
+          const o = p.querySelector('.log');
+          if (o) return o.remove();
+          p.append(h('pre', { class: 'log' }, logs.map((x) => new Date(x.at * 1000).toLocaleString('ja-JP') + '  ' + JSON.stringify({ ...x, at: undefined }, null, 1)).join('\n\n')));
+        } }, '最近の' + logs.length + '件を見る'))) : ''),
+      !info && [h('h2', null, '専用アプリの入れ方'), h('div', { class: 'card' }, h('div', { class: 'set' }, h('p', null, '字幕を2つ出すには、iPhone・iPad の専用アプリが要ります。'), lines(INSTALL), h('p', { style: 'margin-top:12px' }, h('a', { class: 'btn main', href: IPA, style: 'text-decoration:none;width:100%' }, 'アプリのファイルを保存'))))],
+    ));
+    document.body.classList.add('lock');
+    document.body.append(sheet);
+  }
+
+  /* ---------- はじまり ---------- */
+
+  async function hello() {
+    if (!port) return;
+    try {
+      info = await native('hello');
+    } catch (e) {
+      return;
+    }
+    // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
+    if (info.key && !key()) window.Aikotoba.set(info.key);
+    else if (key() && info.key !== key()) native('key', { value: key() }).catch(() => {});
+  }
+  // アプリがホームに戻ったとき・開き直したときに呼ぶ
+  let at = 0;
+  window.futaShown = async () => {
+    await hello();
+    paint();
+    if (Date.now() - at > 4000) {
+      at = Date.now();
+      pull();
+    }
+  };
+  skin();
+  paint();
+  window.futaShown();
+  if (!port) {
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && window.futaShown());
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();

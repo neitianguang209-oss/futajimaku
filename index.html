@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#f2f2f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="ふたじまく">
+<title>ふたじまく</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png?v=1">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=1">
+<style>
+/* ホーム — 色と字は家計簿アプリにそろえる(黒・白・グレーに、アクセント1色) */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f2f2f0, #000000);
+  --card: light-dark(#ffffff, #151517);
+  --track: light-dark(#ecebe8, #2c2c2e);
+  --line: light-dark(#e3e2df, #303033);
+  --ink: light-dark(#1f1f1f, #ffffff);
+  --ink2: light-dark(#55534f, #c4c4c8);
+  --ink3: light-dark(#8c8984, #8b8b91);
+  --accent: light-dark(#e87400, #ff9a2e);
+  --yt: #e0342a;
+  --nf: #a80f18;
+  --pv: #1586cc;
+  font-family: -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif;
+}
+:root[data-skin='mono'] { --accent: light-dark(#2b2b2b, #d9d9de); }
+:root[data-skin='forest'] { --accent: light-dark(#26804f, #43bd7d); }
+:root[data-skin='pink'] { --accent: light-dark(#d35c8a, #ef82ab); }
+:root[data-skin='navy'] { --accent: light-dark(#3456b8, #6f8ef0); }
+*, ::before, ::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; }
+body.lock { overflow: hidden; }
+/* 共通の合言葉の画面(aikotoba.js)に漏れないように、このページの中だけに効かせる */
+:where(.main, .sheet, .toast) :where(button, input) { font: inherit; color: inherit; }
+:where(.main, .sheet, .toast) :where(button) { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; text-align: inherit; }
+:where(.main, .sheet, .toast) :where(button, input, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:where(.main, .sheet) svg { display: block; flex: none; }
+.main { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 6px) calc(env(safe-area-inset-right, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 40px) calc(env(safe-area-inset-left, 0px) + 16px); }
+
+.top { display: flex; align-items: center; min-height: 52px; }
+.top h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 800; }
+.ib { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--ink2); border-radius: 12px; flex: none; }
+.ib:active { background: var(--track); }
+.ib.lit { color: var(--accent); }
+
+/* 探す */
+.find { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 6px 0 13px; color: var(--ink3); }
+.find input { flex: 1; min-width: 0; height: 48px; border: 0; background: none; outline: none; font-size: 16px; color: var(--ink); -webkit-appearance: none; appearance: none; }
+.find input::-webkit-search-cancel-button { display: none; }
+.find:focus-within { border-color: var(--accent); }
+
+/* 3つのサービス */
+.sites { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 4px; }
+.site { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 15px 6px 13px; display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: 13px; font-weight: 700; text-align: center; line-height: 1.3; min-height: 108px; }
+.site:active { background: var(--track); }
+.site small { display: block; font-size: 11px; font-weight: 600; color: var(--ink3); }
+.tile { width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 21px; font-weight: 800; background: var(--c); flex: none; }
+.youtube { --c: var(--yt); }
+.netflix { --c: var(--nf); }
+.prime { --c: var(--pv); }
+.clip { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 44px; font-size: 13.5px; font-weight: 700; color: var(--ink2); }
+
+h2 { font-size: 16px; font-weight: 800; margin: 24px 0 9px; display: flex; align-items: center; gap: 8px; min-height: 34px; }
+h2 span { font-size: 13px; font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
+h2 .pill { margin-left: auto; }
+.pill { min-height: 34px; padding: 0 13px; border-radius: 99px; background: var(--track); font-size: 12.5px; font-weight: 700; color: var(--ink2); display: inline-flex; align-items: center; }
+.pill.on { background: var(--accent); color: #fff; }
+:root[data-skin='mono'] .pill.on, :root[data-skin='mono'] .btn.main { color: var(--card); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+.note { padding: 14px 16px; font-size: 14px; color: var(--ink2); }
+.note b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
+.btn { min-height: 46px; padding: 0 18px; border-radius: 12px; background: var(--track); font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.btn.main { background: var(--accent); color: #fff; }
+.btn.small { min-height: 40px; font-size: 13.5px; padding: 0 13px; }
+.note .btn { margin-top: 11px; }
+
+/* 続きから */
+.go { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.go:last-child { border: 0; }
+.go > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px 0 12px 13px; }
+.go > button:first-child:active { opacity: .6; }
+.go .tile { width: 34px; height: 34px; border-radius: 9px; font-size: 16px; }
+.go .tx { flex: 1; min-width: 0; }
+.go .t { font-weight: 700; font-size: 14.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.go .p { font-size: 12px; color: var(--ink3); font-weight: 600; display: flex; gap: 8px; }
+.go .p span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.go .p span:last-child { flex: none; margin-left: auto; }
+.go .b { height: 3px; border-radius: 2px; background: var(--track); margin-top: 5px; overflow: hidden; }
+.go .b i { display: block; height: 100%; background: var(--accent); }
+
+/* 保存した表現 */
+.word { padding: 13px 8px 6px 16px; border-bottom: 1px solid var(--line); }
+.word:last-child { border: 0; }
+.word .hd { display: flex; align-items: flex-start; gap: 4px; }
+.word .w { flex: 1; min-width: 0; font-size: 18px; font-weight: 800; line-height: 1.35; padding-top: 5px; }
+.word .w.long { font-size: 16px; font-weight: 700; }
+.word .m { font-size: 15px; font-weight: 600; padding-right: 8px; }
+.word .n { font-size: 12.5px; color: var(--ink2); padding-right: 8px; }
+.word .l { font-size: 14px; margin-top: 6px; color: var(--ink2); padding-right: 8px; }
+.word .l b { color: var(--ink); font-weight: 700; }
+.word .j { font-size: 13px; color: var(--ink3); padding-right: 8px; }
+.word .ft { display: flex; align-items: center; margin-top: 3px; }
+.word .src { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink3); }
+.word .src span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.word .src svg { color: var(--accent); }
+.mask .word:not(.open) .ja { filter: blur(6px); opacity: .55; user-select: none; -webkit-user-select: none; }
+.more { width: 100%; min-height: 48px; text-align: center; font-weight: 700; color: var(--ink2); }
+
+/* 設定 */
+.sheet { position: fixed; inset: 0; background: var(--bg); z-index: 20; overflow: auto; overscroll-behavior: contain; animation: up .18s ease; }
+@keyframes up { from { transform: translateY(22px); opacity: 0; } }
+.set { padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.set:last-child { border: 0; }
+.set h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--ink2); }
+.set p { margin: 0; font-size: 14px; }
+.set p.fine { font-size: 12.5px; color: var(--ink3); margin-top: 7px; }
+.set .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.set .row .on { background: var(--ink); color: var(--card); }
+.how { margin: 0; padding: 0; list-style: none; }
+.how li { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.how li:last-child { border: 0; padding-bottom: 0; }
+.how b { display: block; font-size: 14.5px; }
+.log { font-size: 12px; color: var(--ink2); white-space: pre-wrap; max-height: 46vh; overflow: auto; margin: 10px 0 0; font-family: inherit; }
+
+.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); transform: translateX(-50%); background: light-dark(#222, #f2f2f2); color: light-dark(#fff, #111); border-radius: 13px; padding: 5px 6px 5px 17px; min-height: 48px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; z-index: 40; max-width: calc(100% - 32px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.toast button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 800; color: light-dark(#ffb35c, #c65f00); white-space: nowrap; }
+.toast span { padding-right: 10px; }
+</style>
+<script data-app="ふたじまく">
+/* 自作アプリ共通の合言葉ログイン(どのアプリにも同じ中身のファイルを置く。正本は tools/aikotoba/aikotoba.js)
+ *
+ * - 合言葉は端末に残さない。サーバーの窓口 app_login に1回だけ送り、通ったら「この端末だけの長い鍵」をもらって
+ *   localStorage['jibun-note:key'] に入れる。各アプリはこれまでどおり、その鍵でサーバーとやりとりする。
+ * - まちがいが5回続くと15分、1日20回でその日は、サーバー側で止まる。
+ * - 合言葉入りのリンク(…#k=鍵)を貼ったときは、その鍵をそのまま使う。
+ *
+ * 使い方: <script src="aikotoba.js"><\/script> を先に読み込み、
+ *   Aikotoba.get()                 いまの鍵(なければ '')
+ *   await Aikotoba.ask({ app, reason, wrong })  共通の入力画面を出す → 鍵 / null(あとで)
+ *   Aikotoba.clear()               この端末の鍵を消す
+ *   window の 'aikotoba' イベント   鍵が入ったとき(detail.key)
+ *   await Aikotoba.relogin()       入力画面を出し、入れたら読み込み直す
+ *
+ * script タグの指定: data-app(端末一覧に出る名前) / data-auto(鍵がない端末では開いたときに画面を出す)
+ *   data-off(合言葉で入れたときに消す、そのアプリの古い印。カンマ区切り)
+ * どのアプリでも、サーバーが「その鍵は使えない(bad key)」と返したら、この画面を出す。
+ */
+(function () {
+  'use strict';
+  if (window.Aikotoba) return;
+  var SB = 'https://gzayrjlhruhvklsidraw.supabase.co';
+  var PK = 'sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL';
+  var STORE = 'jibun-note:key';
+  var ME = document.currentScript;
+  var CONF = {
+    app: (ME && ME.getAttribute('data-app')) || '',
+    auto: !!(ME && ME.hasAttribute('data-auto')),
+    off: ((ME && ME.getAttribute('data-off')) || '').split(',').filter(Boolean)
+  };
+  function dropOld() { CONF.off.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) { /* 消せない環境 */ } }); }
+
+  function get() { try { return localStorage.getItem(STORE) || ''; } catch (e) { return ''; } }
+  function set(v) {
+    try { v ? localStorage.setItem(STORE, v) : localStorage.removeItem(STORE); } catch (e) { /* 保存できない環境 */ }
+    if (v) { try { window.dispatchEvent(new CustomEvent('aikotoba', { detail: { key: v } })); } catch (e) { /* 古い端末 */ } }
+  }
+  function clear() { set(''); }
+
+  // リンクを丸ごと貼った・鍵そのものを貼ったときは、その鍵を取り出す
+  function keyFromText(t) {
+    var m = String(t || '').match(/[#&?]k=([^&\s]+)/);
+    if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+    if (/^[0-9a-f]{64}$/i.test(String(t || '').trim())) return String(t).trim();
+    return '';
+  }
+
+  function deviceName(app) {
+    var u = navigator.userAgent || '';
+    var d = /iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? 'iPad'
+      : /iPhone/.test(u) ? 'iPhone' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /Mac/.test(u) ? 'Mac' : 'ブラウザ';
+    var b = /Edg\//.test(u) ? 'Edge' : /Brave/.test(u) ? 'Brave' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : '';
+    var pwa = false;
+    try { pwa = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { /* 判定できない */ }
+    return d + '・' + (app || document.title || 'アプリ') + (pwa ? '(ホーム画面)' : b ? '(' + b + ')' : '');
+  }
+
+  // 合言葉を送って鍵をもらう → { key } / { error: 'bad', left } / { error: 'locked', until } / { error: 'net' }
+  function login(pass, app) {
+    var linked = keyFromText(pass);
+    if (linked) { dropOld(); set(linked); return Promise.resolve({ key: linked }); }
+    return fetch(SB + '/rest/v1/rpc/app_login', {
+      method: 'POST',
+      headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_pass: String(pass || ''), p_device: deviceName(app) })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        var j = x.j || {};
+        if (x.ok && j.ok && j.token) { dropOld(); set(j.token); return { key: j.token }; }
+        if (j.error === 'locked') return { error: 'locked', until: j.until };
+        if (j.error === 'bad') return { error: 'bad', left: j.left };
+        return { error: 'net' };
+      })
+      .catch(function () { return { error: 'net' }; });
+  }
+
+  function hhmm(iso) {
+    try {
+      var d = new Date(iso), now = new Date();
+      var t = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+      return d.toDateString() === now.toDateString() ? t : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + t;
+    } catch (e) { return 'しばらくあと'; }
+  }
+
+  var CSS = '' +
+    '.akt-bg{position:fixed;inset:0;z-index:2147483000;background:rgba(40,32,24,.45);display:flex;align-items:center;justify-content:center;padding:20px;' +
+    'font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Meiryo",sans-serif;-webkit-text-size-adjust:100%}' +
+    '.akt-box{background:#fbf8f2;color:#2b2620;width:100%;max-width:340px;border-radius:16px;padding:22px 20px 18px;box-shadow:0 12px 40px rgba(0,0,0,.25);box-sizing:border-box}' +
+    '.akt-box h2{margin:0 0 6px;font-size:18px;font-weight:700;letter-spacing:.02em}' +
+    '.akt-box p{margin:0 0 12px;font-size:13px;line-height:1.6;color:#6b6258}' +
+    '.akt-in{display:block;width:100%;box-sizing:border-box;font-size:17px;padding:11px 12px;border:1.5px solid #d8cfc2;border-radius:10px;background:#fff;color:#2b2620;outline:none}' +
+    '.akt-in:focus{border-color:#a9553f}' +
+    '.akt-show{display:flex;align-items:center;gap:6px;margin:8px 0 0;font-size:12px;color:#6b6258}' +
+    '.akt-err{min-height:1.2em;margin:8px 0 0;font-size:13px;color:#b23a2a;line-height:1.5}' +
+    '.akt-row{display:flex;gap:8px;margin-top:14px}' +
+    '.akt-row button{flex:1;font-size:15px;padding:11px 0;border-radius:10px;border:0;cursor:pointer;font-family:inherit}' +
+    '.akt-later{background:#ece5da;color:#4d453c}' +
+    '.akt-go{background:#a9553f;color:#fff;font-weight:700}' +
+    '.akt-go[disabled]{opacity:.6}' +
+    '.akt-fine{margin:12px 0 0 !important;font-size:11.5px !important;color:#8b8277 !important}' +
+    '@media (prefers-color-scheme:dark){.akt-box{background:#2a2622;color:#eee7dc}.akt-box p{color:#b9afa2}' +
+    '.akt-in{background:#1f1c19;color:#eee7dc;border-color:#4a433b}.akt-later{background:#3a342e;color:#ddd3c6}.akt-show{color:#b9afa2}.akt-err{color:#f08c78}}';
+
+  var open = null;
+
+  // 共通の入力画面。opts: { app: 'アプリ名', reason: '説明', wrong: true(前の鍵が通らなかった), cancel: false(あとでを出さない) }
+  var appAsked = false;   // アプリ自身が画面を出した(そのときは入れたあと読み込み直さない)
+  function ask(opts) {
+    opts = opts || {};
+    if (!opts._auto) appAsked = true;
+    if (open) return open;
+    open = new Promise(function (resolve) {
+      if (!document.getElementById('akt-css')) {
+        var st = document.createElement('style'); st.id = 'akt-css'; st.textContent = CSS; document.head.appendChild(st);
+      }
+      var bg = document.createElement('div');
+      bg.className = 'akt-bg';
+      bg.setAttribute('role', 'dialog');
+      bg.setAttribute('aria-modal', 'true');
+      bg.innerHTML = '<form class="akt-box" autocomplete="on">' +
+        '<h2>合言葉</h2>' +
+        '<p class="akt-msg"></p>' +
+        '<input type="text" name="username" autocomplete="username" value="hikaru-apps" style="display:none" aria-hidden="true" tabindex="-1">' +
+        '<input class="akt-in" type="password" name="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="合言葉">' +
+        '<label class="akt-show"><input type="checkbox"> 入れた文字を見る</label>' +
+        '<div class="akt-err" aria-live="polite"></div>' +
+        '<div class="akt-row">' + (opts.cancel === false ? '' : '<button type="button" class="akt-later">あとで</button>') +
+        '<button type="submit" class="akt-go">入る</button></div>' +
+        '<p class="akt-fine">どのアプリも同じ合言葉です。この端末で1回入れると覚えておきます。まちがいが5回続くと15分止まります。</p>' +
+        '</form>';
+      var msg = bg.querySelector('.akt-msg'), inp = bg.querySelector('.akt-in'), err = bg.querySelector('.akt-err');
+      var go = bg.querySelector('.akt-go'), later = bg.querySelector('.akt-later');
+      msg.textContent = (opts.wrong ? 'この端末の合言葉が古くなっています。新しい合言葉を入れてください。' : '') + (opts.reason || (opts.wrong ? '' : 'クラウドのデータを読み書きするのに使います。'));
+      bg.querySelector('.akt-show input').addEventListener('change', function (e) { inp.type = e.target.checked ? 'text' : 'password'; });
+      function done(v) {
+        if (bg.parentNode) bg.parentNode.removeChild(bg);
+        open = null;
+        resolve(v);
+      }
+      if (later) later.addEventListener('click', function () { done(null); });
+      bg.querySelector('form').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var v = inp.value.trim();
+        if (!v) { err.textContent = '合言葉を入れてください。'; inp.focus(); return; }
+        go.disabled = true; go.textContent = '確かめています…'; err.textContent = '';
+        login(v, opts.app || CONF.app).then(function (r) {
+          go.disabled = false; go.textContent = '入る';
+          if (r.key) return done(r.key);
+          inp.select();
+          if (r.error === 'bad') err.textContent = '合言葉がちがいます。' + (r.left > 0 && r.left < 5 ? '(あと' + r.left + '回まちがえると15分止まります)' : '');
+          else if (r.error === 'locked') err.textContent = 'まちがいが続いたので止めています。' + hhmm(r.until) + ' からもう一度どうぞ。';
+          else err.textContent = 'つながりませんでした。電波を確かめて、もう一度どうぞ。';
+        });
+      });
+      document.body.appendChild(bg);
+      setTimeout(function () { try { inp.focus(); } catch (e) { /* 古い端末 */ } }, 50);
+    });
+    return open;
+  }
+
+  // 合言葉入りリンク(#k=…)で開いたら覚えて、アドレス欄から消す
+  function takeFromUrl() {
+    var m = location.hash.match(/[#&]k=([^&]+)/);
+    if (!m) return false;
+    try { set(decodeURIComponent(m[1])); } catch (e) { set(m[1]); }
+    var rest = location.hash.replace(/[#&]k=[^&]+/, '').replace(/^#&/, '#');
+    try { history.replaceState(null, '', location.pathname + location.search + (rest === '#' ? '' : rest)); } catch (e) { /* 古い端末 */ }
+    return true;
+  }
+
+  // 登録した端末の一覧・取り消し・合言葉の変更
+  function devices(action, args) {
+    return fetch(SB + '/rest/v1/rpc/app_devices', {
+      method: 'POST',
+      headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_key: get(), p_action: action, p_args: args || {} })
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(/bad key/.test(j.message || '') ? 'bad key' : /old pass/.test(j.message || '') ? 'old pass' : (j.message || 'error'));
+        return j;
+      });
+    });
+  }
+
+  function relogin(opts) {
+    return ask(opts).then(function (k) { if (k) location.reload(); return k; });
+  }
+
+  // サーバーが「その鍵は使えない」と返したら、どのアプリでも同じ画面を出す
+  var asked = false;
+  function oldKeyOf() {
+    var list = [get()];
+    CONF.off.forEach(function (k) { try { var v = localStorage.getItem(k); if (v && v.length > 3) list.push(v); } catch (e) { /* 読めない */ } });
+    return list.filter(Boolean);
+  }
+  var realFetch = window.fetch;
+  if (realFetch) {
+    window.fetch = function (input, init) {
+      var p = realFetch.apply(this, arguments);
+      var url = String((input && input.url) || input || '');
+      if (url.indexOf(SB) !== 0 || /rpc\/app_(login|devices)/.test(url)) return p;
+      return p.then(function (r) {
+        if (!asked && (r.status === 400 || r.status === 401)) {
+          var sent = String((init && init.body) || '') + JSON.stringify((init && init.headers) || {});
+          try { if (init && init.headers && init.headers.forEach) init.headers.forEach(function (v) { sent += v; }); } catch (e) { /* 読めない */ }
+          if (oldKeyOf().some(function (k) { return sent.indexOf(k) >= 0; })) {
+            r.clone().text().then(function (t) {
+              if (/bad key/.test(t) && !asked) {
+                asked = true; appAsked = false;
+                ask({ wrong: true, _auto: true }).then(function (k) { if (k && !appAsked) location.reload(); });
+              }
+            }).catch(function () { /* 読めない */ });
+          }
+        }
+        return r;
+      });
+    };
+  }
+
+  window.Aikotoba = { relogin: relogin, get: get, set: set, clear: clear, ask: ask, login: login, takeFromUrl: takeFromUrl, devices: devices, deviceName: deviceName };
+
+  takeFromUrl();
+  if (CONF.auto && !get()) {
+    var start = function () {
+      try { if (sessionStorage.getItem('aikotoba:later')) return; } catch (e) { /* 読めない */ }
+      relogin().then(function (k) { if (!k) { try { sessionStorage.setItem('aikotoba:later', '1'); } catch (e) { /* 保存できない */ } } });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  }
+})();
+</script>
+</head>
+<body>
+<main id="app"></main>
+<script>
+// ホーム: サービスを選ぶ・探す・続きから見る・保存した表現を見返す。
+// 専用アプリの中でも、ふつうのブラウザでも同じページ(ブラウザでは、保存した表現だけが使える)。
+(function () {
+  'use strict';
+  const SB = 'https://gzayrjlhruhvklsidraw.supabase.co';
+  const PK = 'sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL'; // 公開してよいキー(合言葉が無ければ何も読めない)
+  const IPA = 'https://github.com/neitianguang209-oss/futajimaku/releases/download/ios/futajimaku.ipa';
+  const NAMES = { youtube: 'YouTube', netflix: 'Netflix', prime: 'プライム' };
+  const port = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome;
+  const native = (name, body) => (port ? port.postMessage({ name, body: body || null }) : Promise.reject(new Error('専用アプリの中で使えます')));
+
+  const store = {
+    get(k, d) {
+      try {
+        const v = localStorage.getItem('futajimaku:' + k);
+        return v === null ? d : JSON.parse(v);
+      } catch (e) {
+        return d;
+      }
+    },
+    set(k, v) {
+      try {
+        localStorage.setItem('futajimaku:' + k, JSON.stringify(v));
+      } catch (e) {}
+    },
+  };
+
+  let info = null; // アプリからの知らせ(ブラウザでは null)
+  let words = store.get('words', []);
+  let cloud = store.get('watch', []);
+  let known = false; // 「覚えた」のほうを見ているか
+  let mask = store.get('mask', false);
+  let max = 30;
+  let loaded = false;
+  let fail = '';
+  const opened = new Set();
+
+  /* ---------- 部品 ---------- */
+
+  function h(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') e.className = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'style') e.style.cssText = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat(3)) if (c !== null && c !== undefined && c !== false) e.append(c);
+    return e;
+  }
+  const PATH = {
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    gear: '<path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
+    sound: '<path d="M5 9.5v5h3.5L13 18V6L8.5 9.5zM16 9.2a4 4 0 010 5.6"/>',
+    link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    back: '<path d="M15 5l-7 7 7 7"/>',
+  };
+  function icon(n, s) {
+    const t = document.createElement('template');
+    t.innerHTML = '<svg viewBox="0 0 24 24" width="' + (s || 22) + '" height="' + (s || 22) + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + PATH[n] + '</svg>';
+    return t.content.firstChild;
+  }
+  const ib = (n, label, on, cls) => h('button', { class: 'ib ' + (cls || ''), type: 'button', 'aria-label': label, onclick: on }, icon(n));
+
+  let toastT = 0;
+  function toast(text, undo) {
+    document.querySelectorAll('.toast').forEach((x) => x.remove());
+    const e = h('div', { class: 'toast', role: 'status' }, h('span', null, text), undo && h('button', { type: 'button', onclick: () => (e.remove(), undo()) }, '元に戻す'));
+    document.body.append(e);
+    clearTimeout(toastT);
+    toastT = setTimeout(() => e.remove(), undo ? 6000 : 2600);
+  }
+  const say = (e) => toast(/[ぁ-ん一-龠]/.test((e && e.message) || '') ? e.message : 'うまくいきませんでした');
+
+  /* ---------- 裏側 ---------- */
+
+  const key = () => window.Aikotoba.get();
+  async function api(action, args) {
+    let r;
+    try {
+      r = await fetch(SB + '/rest/v1/rpc/futa_api', { method: 'POST', headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_key: key(), p_action: action, p_args: args || {} }) });
+    } catch (e) {
+      throw new Error('つながりませんでした');
+    }
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(/bad key/.test((j && j.message) || '') ? '合言葉が古くなっています' : 'いまは保存先につながりません');
+    return j;
+  }
+  async function pull() {
+    if (!key()) return;
+    try {
+      const j = await api('load');
+      words = j.words || [];
+      cloud = j.watch || [];
+      store.set('words', words);
+      store.set('watch', cloud);
+      loaded = true;
+      fail = '';
+    } catch (e) {
+      fail = e.message;
+    }
+    paint();
+  }
+
+  /* ---------- 開く ---------- */
+
+  const FIND = {
+    youtube: (q) => 'https://m.youtube.com/results?search_query=' + q,
+    netflix: (q) => 'https://www.netflix.com/search?q=' + q,
+    prime: (q) => (info && info.primeOther ? 'https://www.primevideo.com/search/?phrase=' + q : 'https://www.amazon.co.jp/s?i=instant-video&k=' + q),
+  };
+  function go(service, url) {
+    store.set('last', service);
+    if (!port) return void window.open(url || FIND[service](''), '_blank', 'noopener');
+    native('open', { service, ...(url ? { url } : {}) }).catch(say);
+  }
+  function sceneUrl(x, t) {
+    const s = Math.max(0, Math.floor(t || 0));
+    if (x.service === 'youtube') return 'https://m.youtube.com/watch?v=' + encodeURIComponent(x.video) + (s > 5 ? '&t=' + s + 's' : '');
+    if (x.service === 'netflix') return 'https://www.netflix.com/watch/' + encodeURIComponent(x.video) + (s ? '?t=' + s : '');
+    const u = new URL(x.url);
+    u.searchParams.set('autoplay', '1');
+    if (s) u.searchParams.set('t', String(s));
+    return u.href;
+  }
+
+  /* ---------- 画面 ---------- */
+
+  const box = document.getElementById('app');
+  box.className = 'main';
+  const q = h('input', { type: 'search', placeholder: '作品・動画を探す', enterkeyhint: 'search', autocomplete: 'off', autocapitalize: 'off', 'aria-label': '作品・動画を探す', oninput: () => paintSites() });
+  const clear = ib('close', '消す', () => {
+    q.value = '';
+    paintSites();
+    q.focus();
+  });
+  const find = h('form', { class: 'find', role: 'search', onsubmit: (e) => {
+    e.preventDefault();
+    q.blur();
+    const s = q.value.trim();
+    const last = store.get('last', 'youtube');
+    if (s) go(last, FIND[last](encodeURIComponent(s)));
+  } }, icon('search', 20), q, clear);
+  const sites = h('div', { class: 'sites' });
+  const clip = h('div');
+  const cont = h('section');
+  const list = h('section');
+  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, cont, list);
+
+  function paintSites() {
+    const s = q.value.trim();
+    clear.style.visibility = q.value ? '' : 'hidden';
+    sites.replaceChildren(
+      ...Object.keys(NAMES).map((k) =>
+        h('button', { class: 'site ' + k, type: 'button', 'aria-label': NAMES[k] + (s ? 'で探す' : 'を開く'), onclick: () => go(k, s ? FIND[k](encodeURIComponent(s)) : port ? null : { youtube: 'https://m.youtube.com/', netflix: 'https://www.netflix.com/browse', prime: 'https://www.amazon.co.jp/gp/video/storefront' }[k]) },
+          h('span', { class: 'tile' }, k === 'youtube' ? icon('play', 24) : k === 'netflix' ? 'N' : 'P'),
+          h('span', null, NAMES[k], h('small', null, s ? 'で探す' : '開く'))),
+      ),
+    );
+    clip.replaceChildren(info && info.clip && !s ? h('button', { class: 'clip', type: 'button', onclick: () => native('clip').then((ok) => ok || toast('コピーした中に、開ける動画のリンクがありません'), say) }, icon('link', 18), 'コピーした動画のリンクを開く') : '');
+  }
+
+  const time = (x) => (typeof x.at === 'number' ? x.at * 1000 : Date.parse(x.updated_at) || 0);
+  function watching() {
+    const m = new Map();
+    for (const x of [...((info && info.watch) || []), ...cloud]) {
+      if (!NAMES[x.service] || !x.video) continue;
+      const k = x.service + '|' + x.video;
+      if (!m.has(k) || time(m.get(k)) < time(x)) m.set(k, x);
+    }
+    return [...m.values()].filter((x) => x.dur > 0 && x.t / x.dur < 0.95).sort((a, b) => time(b) - time(a)).slice(0, 8);
+  }
+  const left = (x) => {
+    const m = Math.max(1, Math.round((x.dur - x.t) / 60));
+    return 'あと' + (m >= 60 ? Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '') : m + '分');
+  };
+  function paintWatch() {
+    const xs = watching();
+    cont.replaceChildren();
+    if (!xs.length) return;
+    cont.append(
+      h('h2', null, '続きから'),
+      h('div', { class: 'card' }, xs.map((x) =>
+        h('div', { class: 'go ' + x.service },
+          h('button', { type: 'button', onclick: () => go(x.service, sceneUrl(x, x.service === 'youtube' ? x.t - 3 : 0)) },
+            h('span', { class: 'tile' }, x.service === 'youtube' ? icon('play', 19) : x.service === 'netflix' ? 'N' : 'P'),
+            h('span', { class: 'tx' }, h('span', { class: 't' }, x.title || NAMES[x.service]), h('span', { class: 'p' }, h('span', null, x.part || ''), h('span', null, left(x))), h('span', { class: 'b', style: 'display:block' }, h('i', { style: 'width:' + Math.round((x.t / x.dur) * 100) + '%' })))),
+          ib('close', '一覧から消す', () => {
+            if (info) info.watch = info.watch.filter((y) => y.service !== x.service || y.video !== x.video);
+            cloud = cloud.filter((y) => y.service !== x.service || y.video !== x.video);
+            store.set('watch', cloud);
+            paintWatch();
+            if (port) native('unwatch', { service: x.service, video: x.video }).catch(() => {});
+            if (key()) api('unwatch', { service: x.service, video: x.video }).catch(() => {});
+          })))),
+    );
+  }
+
+  function speak(t, lang) {
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(t);
+      u.lang = { en: 'en-US', ko: 'ko-KR', fr: 'fr-FR', es: 'es-ES', de: 'de-DE', zh: 'zh-CN' }[lang] || lang || 'en-US';
+      u.rate = 0.9;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  // 文の中の、押した語の所を太くする
+  function bold(line, word) {
+    const i = word ? line.toLowerCase().indexOf(word.toLowerCase()) : -1;
+    return i < 0 ? [line] : [line.slice(0, i), h('b', null, line.slice(i, i + word.length)), line.slice(i + word.length)];
+  }
+  const hms = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    const p = (n) => String(n).padStart(2, '0');
+    return s >= 3600 ? Math.floor(s / 3600) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60) : Math.floor(s / 60) + ':' + p(s % 60);
+  };
+  function change(x, v) {
+    x.known = v;
+    store.set('words', words);
+    paintWords();
+    api('known', { id: x.id, known: v }).catch(say);
+  }
+  function wordCard(x) {
+    const e = h('div', { class: 'word' + (opened.has(x.id) ? ' open' : '') });
+    const main = x.word ? x.base || x.word : x.line;
+    const mean = x.word ? x.here || x.mean : '';
+    e.append(
+      h('div', { class: 'hd' }, h('div', { class: 'w' + (x.word ? '' : ' long') }, main), ib('sound', '聞く', () => speak(x.word ? main + '. ' + x.line : x.line, x.lang))),
+      mean ? h('div', { class: 'm ja' }, mean) : '',
+      x.word && x.note ? h('div', { class: 'n ja' }, x.note) : '',
+      x.word && x.line ? h('div', { class: 'l' }, bold(x.line, x.word)) : '',
+      x.ja ? h('div', { class: 'j ja' }, x.ja) : '',
+      h('div', { class: 'ft' },
+        h('button', { class: 'src', type: 'button', onclick: () => go(x.service, sceneUrl(x, x.t - 2)), disabled: !NAMES[x.service] }, NAMES[x.service] ? icon('play', 17) : '', h('span', null, hms(x.t) + '　' + [x.title, x.part].filter(Boolean).join(' '))),
+        ib('check', known ? 'まだ覚えていないに戻す' : '覚えた', () => {
+          change(x, !x.known);
+          if (x.known) toast('「覚えた」に移しました', () => change(x, false));
+        }, x.known ? 'lit' : ''),
+        ib('trash', '消す', () => {
+          const i = words.indexOf(x);
+          words.splice(i, 1);
+          store.set('words', words);
+          paintWords();
+          api('unsave', { id: x.id }).catch(say);
+          toast('消しました', () => {
+            words.splice(i, 0, x);
+            store.set('words', words);
+            paintWords();
+            api('restore', { id: x.id }).catch(say);
+          });
+        })),
+    );
+    if (mask) e.addEventListener('click', (ev) => {
+      if (ev.target.closest('button')) return;
+      opened.has(x.id) ? opened.delete(x.id) : opened.add(x.id);
+      e.classList.toggle('open');
+    });
+    return e;
+  }
+  function paintWords() {
+    list.replaceChildren();
+    if (!key()) {
+      list.append(h('h2', null, 'はじめに'), h('div', { class: 'card note' }, h('b', null, '合言葉を1回だけ入れてください'), '単語の意味・日本語の字幕が無い動画の訳・表現の保存に使います。ほかのアプリと同じ合言葉です。', h('div', null, h('button', { class: 'btn main', type: 'button', onclick: login }, '合言葉を入れる'))));
+      return;
+    }
+    const mine = words.filter((x) => !!x.known === known);
+    const n = words.filter((x) => x.known).length;
+    list.className = mask ? 'mask' : '';
+    list.append(
+      h('h2', null, '保存した表現', h('span', null, String(words.length - n)),
+        n || known ? h('button', { class: 'pill' + (known ? ' on' : ''), type: 'button', onclick: () => ((known = !known), (max = 30), paintWords()) }, '覚えた ' + n) : '',
+        words.length ? h('button', { class: 'pill' + (mask ? ' on' : ''), style: n || known ? 'margin-left:0' : '', type: 'button', onclick: () => ((mask = !mask), opened.clear(), store.set('mask', mask), paintWords()) }, '日本語を隠す') : ''),
+      h('div', { class: 'card' },
+        mine.length
+          ? [...mine.slice(0, max).map(wordCard), mine.length > max ? h('button', { class: 'more', type: 'button', onclick: () => ((max += 60), paintWords()) }, 'もっと見る') : '']
+          : h('div', { class: 'note' }, fail && !words.length ? fail : known ? 'まだありません。' : words.length ? '全部覚えました。' : !loaded && !fail ? '読み込んでいます…' : '見ている途中で、字幕の単語を押して ☆ を押すと、ここにたまります。')),
+    );
+  }
+  function paint() {
+    paintSites();
+    paintWatch();
+    paintWords();
+  }
+
+  function login() {
+    return window.Aikotoba.ask({ app: 'ふたじまく' }).then((k) => {
+      if (!k) return;
+      toast('入りました');
+      pull();
+    });
+  }
+  window.addEventListener('aikotoba', (e) => {
+    if (port) native('key', { value: e.detail.key }).catch(() => {});
+    paint();
+  });
+
+  /* ---------- 設定と使い方 ---------- */
+
+  const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
+  const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
+  let sheet = null;
+  function closeSheet() {
+    if (sheet) sheet.remove();
+    sheet = null;
+    document.body.classList.remove('lock');
+  }
+  const set = (title, ...kids) => h('div', { class: 'set' }, h('h3', null, title), ...kids);
+  const fine = (t) => h('p', { class: 'fine' }, t);
+  function opts(xs, now, pick) {
+    const row = h('div', { class: 'row' });
+    for (const [v, label] of xs) row.append(h('button', { class: 'btn small' + (v === now ? ' on' : ''), type: 'button', onclick: (e) => ([...row.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)), pick(v)) }, label));
+    return row;
+  }
+  const HOW = [
+    ['作品を開くだけ', 'いつもどおり作品を選んで再生すると、英語と日本語の字幕が2つ出る画面に自動で変わります。'],
+    ['左の「もう一度」', '1回押すと今の文の頭から。もう1回押すと、その文だけゆっくり。すばやく続けて押すと1つ前の文。長押しで、やめるまでくり返し。'],
+    ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
+    ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
+    ['画面の左右を2回', '左は1つ前の文、右は次の文。まん中は止める・流す。'],
+    ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。'],
+  ];
+  const INSTALL = [
+    ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
+    ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
+    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。7日ごとの入れ直しは、同じ Wi-Fi にいれば自動です。'],
+  ];
+  const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
+
+  function openSheet() {
+    closeSheet();
+    const logs = (info && info.logs) || [];
+    const ver = h('p', null, info ? 'アプリ ' + info.app + '・中身 ' + info.ver : 'ブラウザで開いています');
+    sheet = h('div', { class: 'sheet' }, h('div', { class: 'main' },
+      h('header', { class: 'top' }, h('h1', null, '設定と使い方'), ib('close', '閉じる', closeSheet)),
+      h('h2', null, '使い方'), h('div', { class: 'card' }, h('div', { class: 'set' }, lines(HOW))),
+      h('h2', null, '設定'),
+      h('div', { class: 'card' },
+        set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
+        set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
+        info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
+          info.primeOther = v;
+          native('prime', { other: v }).catch(say);
+        }), fine('ふだんは amazon.co.jp。うまく開かないときだけ変えてみてください。')),
+        info && set('ログインからやり直す', h('div', { class: 'row' }, Object.keys(NAMES).map((k) => h('button', { class: 'btn small', type: 'button', onclick: () => confirm(NAMES[k] + ' のログインと控えを、このアプリから消します。次に開いたとき、ログインし直しになります。') && native('clear', { service: k }).then(() => toast(NAMES[k] + ' をまっさらにしました'), say) }, NAMES[k]))), fine('再生できなくなったときに。サービスの契約やほかの端末には何も起きません。')),
+        info && set('中身の更新', ver, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => native('update').then((r) => {
+          toast(r.changed ? '新しくしました' : 'いちばん新しい中身です');
+          if (r.changed) setTimeout(() => native('reload').catch(() => {}), 700);
+        }, say) }, '新しい中身を確かめる')), fine('サイトの作りが変わったときの直しは、アプリを開くたびに自動で届きます。')),
+        info && logs.length ? set('しらべた記録', h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => {
+          const p = e.currentTarget.closest('.set');
+          const o = p.querySelector('.log');
+          if (o) return o.remove();
+          p.append(h('pre', { class: 'log' }, logs.map((x) => new Date(x.at * 1000).toLocaleString('ja-JP') + '  ' + JSON.stringify({ ...x, at: undefined }, null, 1)).join('\n\n')));
+        } }, '最近の' + logs.length + '件を見る'))) : ''),
+      !info && [h('h2', null, '専用アプリの入れ方'), h('div', { class: 'card' }, h('div', { class: 'set' }, h('p', null, '字幕を2つ出すには、iPhone・iPad の専用アプリが要ります。'), lines(INSTALL), h('p', { style: 'margin-top:12px' }, h('a', { class: 'btn main', href: IPA, style: 'text-decoration:none;width:100%' }, 'アプリのファイルを保存'))))],
+    ));
+    document.body.classList.add('lock');
+    document.body.append(sheet);
+  }
+
+  /* ---------- はじまり ---------- */
+
+  async function hello() {
+    if (!port) return;
+    try {
+      info = await native('hello');
+    } catch (e) {
+      return;
+    }
+    // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
+    if (info.key && !key()) window.Aikotoba.set(info.key);
+    else if (key() && info.key !== key()) native('key', { value: key() }).catch(() => {});
+  }
+  // アプリがホームに戻ったとき・開き直したときに呼ぶ
+  let at = 0;
+  window.futaShown = async () => {
+    await hello();
+    paint();
+    if (Date.now() - at > 4000) {
+      at = Date.now();
+      pull();
+    }
+  };
+  skin();
+  paint();
+  window.futaShown();
+  if (!port) {
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && window.futaShown());
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>

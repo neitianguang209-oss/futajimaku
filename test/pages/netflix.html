@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>Netflix</title>
+<style>body{margin:0;background:#000;color:#fff}.watch-video,.watch-video--player-view{position:fixed;inset:0}video{width:100%;height:100%}.player-timedtext{position:absolute;bottom:20px;left:0;right:0;text-align:center}[data-uia="player-skip-intro"]{position:absolute;right:20px;bottom:90px}</style></head>
+<body><div id="appMountPoint"></div>
+<script>
+// 作りものの Netflix。命令の名前と形は、本番の部品(playercore)に合わせてある
+(function () {
+  const Q = new URLSearchParams(location.search);
+  const MODE = Q.get('mode') || '';
+  const has = (m) => MODE.split(',').includes(m);
+  const asked = (window.asked = []);
+  const calls = (window.calls = []);
+  const mount = document.getElementById('appMountPoint');
+  const movieOf = () => (/\/watch\/(\d+)/.exec(location.pathname) || [])[1];
+  const url = (m, t, f) => 'https://ipv4-c001-tyo001-ix.1.oca.nflxvideo.net/?o=1&v=2&e=9&t=' + [m, t, f].join('.');
+  const DEF = [
+    ['T:2:0;1;NONE;0;0;0;', 'none', 'オフ', { isNoneTrack: true }],
+    ['T:2:0;1;en;1;1;0;', 'en', '英語 (CC)', { rawTrackType: 'closedcaptions', trackType: 'ASSISTIVE' }],
+    ['T:2:0;1;en;0;0;0;', 'en', '英語', { rawTrackType: 'subtitles', trackType: 'PRIMARY' }],
+    ['T:2:0;1;ja;0;0;0;', 'ja', '日本語', { rawTrackType: 'subtitles', trackType: 'PRIMARY' }],
+    ['T:2:0;1;ja;1;1;0;', 'ja', '日本語 (CC)', { rawTrackType: 'closedcaptions', trackType: 'ASSISTIVE' }],
+    ['T:2:0;1;ja;0;1;0;', 'ja', '日本語 強制', { isForcedNarrative: true, rawTrackType: 'subtitles' }],
+  ].filter((t) => !(has('noja') && t[1] === 'ja'));
+
+  function manifest(m) {
+    // サーバーに頼む前の形(ここで字幕の形式が足される)
+    const req = JSON.parse(JSON.stringify({ version: 2, url: 'manifest', params: { viewableId: +m, profiles: ['playready-h264hpl30-dash', 'heaac-2-dash', 'dfxp-ls-sdh', 'simplesdh', 'nflx-cmisc', 'imsc1.1', 'BIF240'], supportsPartialHydration: true } }));
+    asked.push(req.params);
+    const all = !req.params.supportsPartialHydration;
+    const forms = req.params.profiles.filter((p) => /^(webvtt|dfxp|simplesdh|imsc)/.test(p));
+    const files = (id) => Object.fromEntries(forms.map((f) => [f, { size: 1, urls: [{ cdn_id: 1, url: url(m, id, f) }, { cdn_id: 2, url: url(m, id, f) + '&c=2' }] }]));
+    const res = {
+      id: 1,
+      result: {
+        movieId: +m,
+        duration: 590000,
+        textTracks: DEF.map(([id, lang, label, x]) => ({ new_track_id: id, id: '1', language: lang === 'none' ? null : lang, languageDescription: label, type: 'timedtext', isNoneTrack: false, isForcedNarrative: false, ...x, hydrated: all || id === 'T:2:0;1;en;1;1;0;', downloadables: all || id === 'T:2:0;1;en;1;1;0;' ? files(id) : {}, ttDownloadables: undefined })),
+      },
+    };
+    const v = JSON.parse(JSON.stringify(res));
+    v.files = files;
+    return v;
+  }
+
+  const store = { videoMetadata: {}, cadmiumPlayerRepository: { playersById: {} } };
+  const players = {};
+  let n = 0;
+  function start(m) {
+    mount.replaceChildren();
+    const box = document.createElement('div');
+    box.className = 'watch-video';
+    box.innerHTML = '<div class="watch-video--player-view" data-uia="player"><video></video><div class="player-timedtext"><div class="player-timedtext-text-container"><span></span></div></div></div>';
+    mount.append(box);
+    const video = box.querySelector('video');
+    video.src = '/fake/silence.wav';
+    const man = manifest(m);
+    const sid = 'watch-' + ++n;
+    // 広告入りプラン: 動画の時刻には、頭に入った広告の長さ(30秒)が足されている
+    const shift = has('ads') ? 30000 : 0;
+    const ad = { adPresenting: { value: false } };
+    const texts = DEF.map(([id, lang, label, x]) => ({ trackId: id, bcp47: lang, displayName: label, isNoneTrack: false, isForcedNarrative: false, isImageBased: false, ...x }));
+    const audios = [
+      { trackId: 'A:2:1;2;ja;0;0;', bcp47: 'ja', displayName: '日本語', isNative: false, trackType: 'PRIMARY' },
+      { trackId: 'A:2:1;2;en;0;1;', bcp47: 'en', displayName: '英語 [オリジナル]', isNative: true, trackType: 'PRIMARY' },
+      { trackId: 'A:2:1;2;en;1;1;', bcp47: 'en', displayName: '英語 - 音声ガイド', isNative: false, trackType: 'ASSISTIVE' },
+    ];
+    let au = has('dub') ? audios[0] : audios[1];
+    let tx = has('capoff') ? texts[0] : texts[1];
+    let rate = 1;
+    const hydrate = (id) => new Promise((ok, ng) => setTimeout(() => {
+      const t = man.result.textTracks.find((x) => x.new_track_id === id);
+      if (!t) return ng(new Error('no track'));
+      t.downloadables = man.files(id);
+      t.hydrated = true;
+      ok();
+    }, 250));
+    const playback = {
+      adManager: ad,
+      currentSegment: { movieId: +m, manifest: { manifestResult: man.result }, tracks: { audioTrack: au, videoTrack: { trackId: 'V:1' }, textTrack: tx } },
+      hydrateRequiredTracks(a, t, v) {
+        calls.push(['hydrate', a, t, v]);
+        return has('nohydrate') ? Promise.reject(new Error('だめ')) : hydrate(t);
+      },
+    };
+    const p = {
+      getMovieId: () => +m,
+      getCurrentTime: () => Math.round(video.currentTime * 1000),
+      getSegmentTime: () => Math.max(0, Math.round(video.currentTime * 1000) - shift),
+      getDuration: () => 590000,
+      isPlaying: () => !video.paused,
+      isPaused: () => video.paused,
+      isReady: () => video.readyState > 0,
+      isEnded: () => video.ended,
+      getPlaybackRate: () => rate,
+      setPlaybackRate: (r) => { calls.push(['rate', r]); rate = r; video.playbackRate = r; },
+      getAudioTrackList: () => audios,
+      getAudioTrack: () => au,
+      setAudioTrack: (t) => { calls.push(['audio', t.trackId]); au = t; },
+      getTimedTextTrackList: () => texts,
+      getTimedTextTrack: () => tx,
+      setTimedTextTrack: (t) => { calls.push(['text', t.trackId]); tx = t; return has('noswap') ? Promise.reject(new Error('x')) : hydrate(t.trackId); },
+      seek: (ms) => { calls.push(['seek', ms]); video.currentTime = (ms + shift) / 1000; },
+      play: () => { calls.push(['play']); return video.play(); },
+      pause: () => { calls.push(['pause']); video.pause(); },
+      getAdManager: () => ad,
+    };
+    players[sid] = p;
+    store.cadmiumPlayerRepository.playersById = { [sid]: { getInternalPlayer: () => ({ playback }) } };
+    store.videoMetadata[m] = { _metadataObject: { video: { title: '作りものの物語', type: 'show', seasons: [{ seq: 1, shortName: 'シーズン1', episodes: [{ id: 81000001, seq: 1, title: 'はじまり' }, { id: 81000002, seq: 2, title: 'つづき' }] }] } } };
+    video.addEventListener('timeupdate', () => (box.querySelector('.player-timedtext span').textContent = 'サイトの字幕 ' + Math.floor(video.currentTime)));
+    window.site = {
+      video, ad, box, p,
+      adOn(v) { ad.adPresenting.value = v; },
+      skip(v) {
+        const o = box.querySelector('[data-uia="player-skip-intro"]');
+        if (o) o.remove();
+        if (v) {
+          const b = document.createElement('button');
+          b.dataset.uia = 'player-skip-intro';
+          b.textContent = 'イントロをスキップ';
+          b.onclick = () => calls.push(['skip']);
+          box.append(b);
+        }
+      },
+      still(v) {
+        const o = box.querySelector('[role=dialog]');
+        if (o) o.remove();
+        if (v) {
+          const b = document.createElement('div');
+          b.setAttribute('role', 'dialog');
+          b.style.cssText = 'position:absolute;inset:80px';
+          b.innerHTML = '<p>まだ視聴していますか?</p><button data-uia="interrupt-autoplay-continue">再生を続ける</button>';
+          b.querySelector('button').onclick = () => { calls.push(['still']); b.remove(); };
+          box.append(b);
+        }
+      },
+      next(id) { history.pushState({}, '', '/watch/' + id + location.search); delete players[sid]; start(String(id)); },
+    };
+    video.play().catch((e) => calls.push(['noplay', e.name]));
+  }
+  window.netflix = { appContext: { state: { playerApp: { getState: () => ({ videoPlayer: store }), getAPI: () => ({ videoPlayer: { getAllPlayerSessionIds: () => Object.keys(players), getVideoPlayerBySessionId: (s) => players[s] } }) } } } };
+  addEventListener('popstate', () => (movieOf() ? start(movieOf()) : mount.replaceChildren(document.createTextNode('作品の一覧'))));
+  if (movieOf()) start(movieOf());
+  else mount.append('作品の一覧');
+})();
+</script></body></html>

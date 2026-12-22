@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>Amazon.co.jp: 作りものの映画を観る | Prime Video</title>
+<style>body{margin:0;background:#0f171e;color:#fff}#dv-web-player{position:fixed;inset:0;background:#000}video{width:100%;height:100%}.atvwebplayersdk-captions-overlay{position:absolute;bottom:20px;left:0;right:0;text-align:center}[id^="atvwebplayersdk-"],.atvwebplayersdk-ad-timer{position:absolute}</style></head>
+<body><h1>作品のページ</h1><button id="go">再生</button>
+<script type="application/json">{"init":{"preparations":{"body":{"btf":{"state":{"pageTitleId":"amzn1.dv.gti.season","detail":{"detail":{"amzn1.dv.gti.season":{"titleType":"season","title":"作りものの物語 シーズン2","parentTitle":"作りものの物語","seasonNumber":2},"amzn1.dv.gti.0001":{"titleType":"episode","title":"はじまり","episodeNumber":1},"amzn1.dv.gti.0002":{"titleType":"episode","title":"つづき","episodeNumber":2}}}}}}}}}</script>
+<script>
+// 作りもののプライム・ビデオ。部品の名前と、通信の形は本番に合わせてある
+(function () {
+  const Q = new URLSearchParams(location.search);
+  const has = (m) => (Q.get('mode') || '').split(',').includes(m);
+  const calls = (window.calls = []);
+  const SHIFT = has('ads') ? 45 : 0; // 頭に広告が入ると、動画の時刻は字幕ファイルの時刻より大きい
+  const D = 590;
+  let el;
+  async function start(id) {
+    if (el) el.remove();
+    el = document.createElement('div');
+    el.id = 'dv-web-player';
+    el.innerHTML = '<div class="webPlayerSDKContainer"><video></video><div class="atvwebplayersdk-captions-overlay"><span class="atvwebplayersdk-captions-text"></span></div>' +
+      '<button id="atvwebplayersdk-close-player-button">閉じる</button><button id="atvwebplayersdk-audio-button" style="top:60px">声</button><div id="atvwebplayersdk-audio-menu" style="display:none;top:90px"><label class="atvwebplayersdk-audiotrackoption-container">日本語</label><label class="atvwebplayersdk-audiotrackoption-container">English</label></div></div>';
+    document.body.append(el);
+    const v = el.querySelector('video');
+    const $ = (s) => el.querySelector(s);
+    $('#atvwebplayersdk-close-player-button').onclick = () => { calls.push(['close']); v.pause(); el.remove(); el = null; };
+    $('#atvwebplayersdk-audio-button').onclick = () => { calls.push(['menu']); $('#atvwebplayersdk-audio-menu').style.display = $('#atvwebplayersdk-audio-menu').style.display ? '' : 'none'; };
+    el.querySelectorAll('label').forEach((l) => (l.onclick = () => { calls.push(['audio', l.textContent]); localStorage.setItem('websdk_previous_audio_track', JSON.stringify({ id: l.textContent === 'English' ? 'en-us_dialog_0' : 'ja-jp_dialog_0' })); }));
+    const r = await (await fetch('https://atv-ps-fe.amazon.co.jp/playback/prs/GetVodPlaybackResources?deviceID=x' + (has('ads') ? '&ads=1' : '') + '&titleId=' + id, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ globalParameters: { a: 1 }, vodPlaybackUrlsRequest: {}, ...(has('late') ? {} : { timedTextUrlsRequest: { supportedTimedTextFormats: ['TTMLv2', 'DFXP'] } }) }) })).json();
+    window.res = r;
+    const mine = await (await fetch('/fake/cues.json?id=' + id)).json();
+    v.src = '/fake/silence.wav';
+    let ad = has('ads');
+    const timer = document.createElement('div');
+    timer.className = 'atvwebplayersdk-ad-timer';
+    timer.textContent = '広告 0:15';
+    timer.style.top = '10px';
+    if (ad) el.append(timer);
+    const cap = $('.atvwebplayersdk-captions-text');
+    const paint = () => {
+      const t = v.currentTime - SHIFT;
+      const c = !has('capoff') && !ad && mine.find((x) => t >= x[0] && t < x[1]);
+      const s = c ? c[2] : '';
+      if (cap.textContent !== s) cap.textContent = s;
+    };
+    window.site = {
+      v, id,
+      adOn(x) { ad = x; if (x) el.append(timer); else timer.remove(); },
+      still(x) { const o = $('.atvwebplayersdk-are-you-still-watching-modal'); if (o) o.remove(); if (x) { const m = document.createElement('div'); m.className = 'atvwebplayersdk-are-you-still-watching-modal'; m.style.cssText = 'position:absolute;inset:60px'; m.textContent = 'まだご覧になっていますか?'; el.append(m); } },
+      skip(x) { const o = $('.atvwebplayersdk-skipelement-button'); if (o) o.remove(); if (x) { const m = document.createElement('button'); m.className = 'atvwebplayersdk-skipelement-button'; m.style.cssText = 'position:absolute;right:10px;bottom:80px'; m.textContent = 'イントロをスキップ'; m.onclick = () => calls.push(['skip']); el.append(m); } },
+      next(i) { start(i); },
+      cap: () => cap.textContent,
+    };
+    (function loop() { if (el && el.contains(v)) { paint(); requestAnimationFrame(loop); } })();
+    v.play().catch((e) => calls.push(['noplay', e.name]));
+  }
+  document.getElementById('go').onclick = () => start('amzn1.dv.gti.0001');
+  // ページの上で勝手に流れる予告編(本編とまちがえてはいけない)
+  const pr = document.createElement('video');
+  pr.src = '/fake/short.wav';
+  pr.muted = true;
+  pr.style.cssText = 'width:300px;height:160px';
+  document.body.append(pr);
+  pr.play().catch(() => {});
+})();
+</script></body></html>

@@ -1,0 +1,182 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>芯の確かめ</title>
+<style>
+  body { font: 14px/1.6 system-ui, sans-serif; margin: 16px; }
+  .ng { color: #c22; font-weight: 700; }
+  pre { white-space: pre-wrap; background: #f4f4f2; padding: 8px; }
+</style>
+<h1 id="sum">…</h1>
+<div id="out"></div>
+<script src="../src/core.js"></script>
+<script>
+  const C = FutaCore;
+  let ok = 0;
+  const bad = [];
+  const eq = (name, got, want) => {
+    const a = JSON.stringify(got);
+    const b = JSON.stringify(want);
+    if (a === b) ok++;
+    else bad.push(`${name}\n  出た: ${a}\n  期待: ${b}`);
+  };
+  const near = (name, got, want, d = 0.002) => (Math.abs(got - want) <= d ? ok++ : bad.push(`${name}\n  出た: ${got}\n  期待: ${want}`));
+  const slim = (cs) => cs.map((c) => [+c.s.toFixed(3), +c.e.toFixed(3), c.t]);
+
+  // --- WebVTT(Netflix の形) ---
+  eq(
+    'vtt',
+    slim(
+      C.parseVtt(`WEBVTT
+
+NOTE これは読まない
+
+1
+00:00:05.500 --> 00:00:07.250 position:50.00%,middle align:middle size:80.00% line:79.33%
+<c.white><c.mono_sans>I can&#39;t believe &amp; you</c.mono_sans></c.white>
+<c.white>did &lrm;that.</c.white>
+
+2
+01:02:03.004 --> 01:02:04.000
+<c.japanese><ruby>信<rt>しん</rt></ruby>じられない</c.japanese>
+`),
+    ),
+    [
+      [5.5, 7.25, "I can't believe & you\ndid that."],
+      [3723.004, 3724, '信じられない'],
+    ],
+  );
+  eq('srt', slim(C.parseVtt('1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hi</i>\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nBye\r\n')), [
+    [1, 2.5, 'Hi'],
+    [3, 4, 'Bye'],
+  ]);
+
+  // --- TTML(Netflix の tick、ふりがな、2人の会話) ---
+  const nf = `<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:tickRate="10000000" ttp:version="2" xml:lang="ja">
+<head><styling><style xml:id="s1" tts:color="white"/><style xml:id="rt" tts:ruby="text" tts:fontSize="50%"/><style xml:id="rb" tts:ruby="base"/></styling></head>
+<body><div xml:space="preserve">
+<p xml:id="a" begin="55000000t" end="72500000t" region="r0" style="s1"><span style="s1">信じられない</span><br/><span>そんなの</span></p>
+<p begin="80000000t" end="95000000t"><span tts:ruby="container"><span style="rb">漢字</span><span style="rt">かんじ</span></span>を読む &amp; 書く</p>
+<p begin="100000000t" end="110000000t">－ 行くの？<br/>－ うん</p>
+</div></body></tt>`;
+  eq('ttml tick', slim(C.parseTtml(nf)), [
+    [5.5, 7.25, '信じられない\nそんなの'],
+    [8, 9.5, '漢字を読む & 書く'],
+    [10, 11, '－ 行くの？\n－ うん'],
+  ]);
+  // --- TTML(アマプラの形。名前に tt: が付く、時計の形、コマ数) ---
+  const pv = `<tt:tt xmlns:tt="http://www.w3.org/ns/ttml" ttp:frameRate="24" ttp:frameRateMultiplier="1000 1001"><tt:body><tt:div>
+  <tt:p begin="00:00:10.000" end="00:00:12.345">Where are
+      you going?</tt:p>
+  <tt:p begin="00:00:13:12" end="00:00:15:00">I don't know.</tt:p>
+  <tt:p begin="16s" dur="1500ms"><tt:span>Oh.</tt:span></tt:p>
+</tt:div></tt:body></tt:tt>`;
+  const pc = C.parseTtml(pv);
+  eq('ttml clock 文', pc.map((c) => c.t), ['Where are you going?', "I don't know.", 'Oh.']);
+  near('ttml 12.345', pc[0].e, 12.345);
+  near('ttml コマ', pc[1].s, 13 + 12 / (24000 / 1001));
+  near('ttml dur', pc[2].e, 17.5);
+  eq('ttml 画像', !!C.parseTtml('<tt><body><div begin="1s" end="2s" smpte:backgroundImage="#a"></div></body></tt>').image, true);
+  eq('ttml 中の span に時刻', slim(C.parseTtml('<tt><body><div><p><span begin="1s" end="2s">A</span><span begin="2s" end="3s">B</span></p></div></body></tt>')), [[1, 3, 'AB']]);
+
+  // --- YouTube ---
+  const asr = {
+    events: [
+      { tStartMs: 0, dDurationMs: 9000, id: 1, wpWinPosId: 1 },
+      { tStartMs: 160, dDurationMs: 4000, segs: [{ utf8: 'so' }, { utf8: ' today', tOffsetMs: 240 }, { utf8: " we're", tOffsetMs: 480 }, { utf8: ' going', tOffsetMs: 640 }, { utf8: ' to', tOffsetMs: 800 }] },
+      { tStartMs: 2000, aAppend: 1, segs: [{ utf8: '\n' }] },
+      { tStartMs: 2010, dDurationMs: 4000, segs: [{ utf8: 'talk' }, { utf8: ' about', tOffsetMs: 200 }, { utf8: ' cats.', tOffsetMs: 500 }, { utf8: ' They', tOffsetMs: 1400 }, { utf8: ' are', tOffsetMs: 1600 }, { utf8: ' great.', tOffsetMs: 1800 }] },
+      { tStartMs: 6000, dDurationMs: 2000, segs: [{ utf8: '[Music]' }] },
+    ],
+  };
+  const w = C.parseJson3(asr);
+  eq('json3 語の数', w.words.length, 12);
+  const wc = C.wordsToCues(w.words, 'en');
+  eq('json3 文に', wc.map((c) => c.t), ["so today we're going to talk about cats.", 'They are great.', '[Music]']);
+  near('json3 時刻', wc[1].s, 3.41);
+  eq(
+    'json3 手作り',
+    slim(C.parseJson3({ events: [{ tStartMs: 1000, dDurationMs: 1500, segs: [{ utf8: 'Hello\nthere' }] }] }).cues),
+    [[1, 2.5, 'Hello\nthere']],
+  );
+  const long = 'i was thinking about the way that people learn a new language when they are living in another country and they have to speak it every single day with their neighbors and friends'.split(' ').map((t, i) => ({ s: i * 0.3, t, sp: true }));
+  const lc = C.wordsToCues(long, 'en');
+  eq('長い文を分ける(長さ)', lc.every((c) => c.t.length <= 84), true);
+  eq('長い文を分ける(語が減らない)', lc.map((c) => c.t).join(' '), long.map((x) => x.t).join(' '));
+
+  // --- 読みやすく ---
+  eq('flow en', C.flow('I think\nso too.', 'en'), 'I think so too.');
+  eq('flow ja', C.flow('信じられない\nそんなの', 'ja'), '信じられない　そんなの');
+  eq('flow 会話', C.flow('- Hi.\n- Hey,\nyou.', 'en'), '- Hi.\n- Hey, you.');
+  eq('sfx en', C.noSfx('[door opens]\nJOHN: Come in. (laughs)', 'en'), 'Come in.');
+  eq('sfx だけ', C.noSfx('[dramatic music playing]', 'en'), '');
+  eq('sfx ja', C.noSfx('（太郎）行こう\n（笑い声）', 'ja'), '行こう');
+  eq('sfx 音符だけ', C.noSfx('♪♪', 'en'), '');
+  eq('歌は残す', C.noSfx('♪ Let it go ♪', 'en'), '♪ Let it go ♪');
+
+  // --- 組にする ---
+  const A = [
+    { s: 1, e: 3, t: 'a1' },
+    { s: 3.1, e: 5, t: 'a2' },
+    { s: 6, e: 9, t: 'a3' },
+    { s: 12, e: 13, t: 'a4' },
+    { s: 20, e: 21, t: 'a5' },
+  ];
+  const B = [
+    { s: 0.8, e: 3.2, t: 'b1' },
+    { s: 3.2, e: 4.6, t: 'b2' },
+    { s: 6, e: 7.4, t: 'b3' },
+    { s: 7.5, e: 9.2, t: 'b4' },
+    { s: 13.3, e: 14.5, t: 'b5' },
+    { s: 30, e: 31, t: 'b6' },
+  ];
+  const L = C.pair(A, B);
+  eq('組', L.ab, [[0], [1], [2, 3], [4], []]);
+  eq('組(逆)', L.ba, [[0], [1], [2], [2], [3], []]);
+  const S = (t) => {
+    const r = C.show(A, B, L, t);
+    return [r.a.map((i) => A[i].t).join('+'), r.b.map((i) => B[i].t).join('+')];
+  };
+  eq('先に日本語だけ', S(0.9), ['a1', 'b1']);
+  eq('2枚とも', S(2), ['a1', 'b1']);
+  eq('かすった所', S(3.15), ['a2', 'b2']);
+  eq('日本語が先に消えた', S(4.8), ['a2', 'b2']);
+  eq('英1枚に日2枚 前', S(6.5), ['a3', 'b3']);
+  eq('英1枚に日2枚 後', S(8), ['a3', 'b4']);
+  eq('英1枚に日2枚 終わり', S(9.1), ['a3', 'b4']);
+  eq('離れた組', S(12.5), ['a4', 'b5']);
+  eq('相手なし', S(20.5), ['a5', '']);
+  eq('何もない', S(10.5), ['', '']);
+
+  // --- くり返し ---
+  const U = C.units([
+    { s: 1, e: 3, t: 'I think that we should' },
+    { s: 3.1, e: 5, t: 'go home now.' },
+    { s: 5.2, e: 6, t: 'Okay.' },
+    { s: 8, e: 9, t: 'Mr.' },
+    { s: 9.1, e: 10, t: 'Smith is here' },
+    { s: 12, e: 13, t: '- Yes.\n- No.' },
+  ], 'en');
+  eq('文の単位', U.map((u) => [u.i, u.j]), [[0, 1], [2, 2], [3, 4], [5, 5]]);
+  eq('もう一度(途中)', C.backTo(U, 4, true).i, 0);
+  eq('もう一度(頭で続けて)', C.backTo(U, 5.4, true).i, 0);
+  eq('もう一度(すき間)', C.backTo(U, 7, false).i, 2);
+  eq('次の文', C.nextOf(U, 4).i, 2);
+
+  // --- 単語 ---
+  eq('語に分ける', C.tokens("Don't you \"love\" well-known things?", 'en').filter((x) => x.w).map((x) => x.t), ["Don't", 'you', 'love', 'well-known', 'things']);
+  eq('分けても元どおり', C.tokens("Walkin' down, he said 'no'.", 'en').map((x) => x.t).join(''), "Walkin' down, he said 'no'.");
+  eq('ko', C.tokens('뭐 하는 거야?', 'ko').filter((x) => x.w).map((x) => x.t), ['뭐', '하는', '거야']);
+  const has = (w, b) => eq(`辞書形 ${w}→${b}`, C.lemmas(w).includes(b), true);
+  [['running', 'run'], ['Studies', 'study'], ['went', 'go'], ["he's", 'he'], ["don't", 'do'], ['making', 'make'], ['stopped', 'stop'], ['bigger', 'big'], ['happily', 'happy'], ['wives', 'wife'], ['boxes', 'box'], ["walkin'", 'walk'], ['lying', 'lie'], ['gonna', 'going to'], ["'cause", 'because'], ['children', 'child'], ['falling', 'fall'], ['kissed', 'kiss'], ['hoped', 'hope'], ['dying', 'die'], ['friends', 'friend'], ['simply', 'simple'], ['probably', 'probable'], ["y'all", 'you all'], ['well-known', 'known'], ["ain't", 'is not']].forEach((x) => has(...x));
+
+  document.getElementById('sum').textContent = `${ok} 合格 / ${bad.length} だめ`;
+  document.getElementById('out').innerHTML = bad.map((b) => `<pre class="ng"></pre>`).join('');
+  document.querySelectorAll('.ng').forEach((el, i) => (el.textContent = bad[i]));
+  window.__r = { pass: ok, fail: bad };
+  document.title = bad.length ? '×' + bad.length : '○' + ok;
+  const pre = document.createElement('pre');
+  pre.id = 'r';
+  pre.textContent = JSON.stringify(window.__r, null, 1);
+  document.body.append(pre);
+</script>

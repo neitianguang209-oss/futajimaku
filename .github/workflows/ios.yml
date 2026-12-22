@@ -1,0 +1,94 @@
+# 専用アプリ(iPhone・iPad)をクラウドの Mac で組み立てる。
+# できた futajimaku.ipa は Releases の「ios」に置く(署名なし。パソコンの Sideloadly が本人の Apple ID で署名して入れる)
+name: iPhone・iPad アプリ
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'app/**', 'test/pages/**', '.github/workflows/ios.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 確かめる ${{ matrix.on }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    continue-on-error: ${{ matrix.on == 'xcode-27' }} # 新しい iOS の台は混んでいて、始まらないことがある
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-26-intel, xcode-27]
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: シミュレーター用に作る
+        run: |
+          brew install --quiet xcodegen
+          xcodegen generate
+          mkdir -p out
+          xcodebuild -version | tee out/xcode.txt
+          pick() { xcrun simctl list devices available | grep -E "^ +$1" | grep -oE '[0-9A-F-]{36}' | tail -1; }
+          PHONE=$(pick "iPhone [0-9]+ Pro \("); [ -n "$PHONE" ] || PHONE=$(pick iPhone)
+          PAD=$(pick iPad)
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"; echo "PAD=$PAD" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep -E "$PHONE|$PAD" | tee -a out/xcode.txt
+          (xcrun simctl boot "$PHONE" || true)
+          xcodebuild build-for-testing -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PHONE" \
+            -derivedDataPath build SWIFT_ACTIVE_COMPILATION_CONDITIONS=SELFTEST > out/build.log 2>&1 || { grep -E "error:" out/build.log | sort -u; tail -5 out/build.log; exit 1; }
+          grep -E "warning:" out/build.log | sort -u | head -40 || true
+      - name: iPhone で動かす
+        run: |
+          xcrun simctl bootstatus "$PHONE" -b > /dev/null
+          xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PHONE" \
+            -derivedDataPath build -resultBundlePath build/phone.xcresult > out/phone.log 2>&1 && OK=1 || OK=0
+          cat out/phone/result.txt || tail -40 out/phone.log
+          [ "$OK" = 1 ]
+      - name: iPad で動かす
+        if: ${{ !cancelled() && env.PAD != '' }}
+        run: |
+          xcrun simctl shutdown all || true
+          xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
+          xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PAD" \
+            -derivedDataPath build -resultBundlePath build/pad.xcresult \
+            -only-testing:FutajimakuUITests/FlowTests/test1Home -only-testing:FutajimakuUITests/FlowTests/test2Netflix > out/pad.log 2>&1 && OK=1 || OK=0
+          cat out/pad/result.txt || tail -40 out/pad.log
+          [ "$OK" = 1 ]
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ${{ matrix.on }}
+          path: ios/out
+          retention-days: 5
+
+  app:
+    name: 本番のアプリを作る
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: 作る
+        run: |
+          brew install --quiet xcodegen
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"${{ github.run_number }}\"/" project.yml
+          xcodegen generate
+          xcodebuild -project Futajimaku.xcodeproj -scheme Futajimaku -sdk iphoneos -configuration Release \
+            -derivedDataPath build build > build.log 2>&1 || { grep "error:" build.log | sort -u; exit 1; }
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Futajimaku.app Payload/
+          zip -qry futajimaku.ipa Payload && ls -la futajimaku.ipa
+      - name: 置く
+        run: |
+          gh release view ios > /dev/null 2>&1 || gh release create ios --prerelease --target "${{ github.sha }}" --title "iPhone・iPad アプリ" --notes "ふたじまくの専用アプリ(署名なし)。パソコンの Sideloadly で入れる。"
+          gh release upload ios futajimaku.ipa --clobber

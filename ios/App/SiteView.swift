@@ -1,0 +1,247 @@
+import UIKit
+import WebKit
+
+/// 1つのサービスを開く画面。台本を差し込み、台本からの頼みごとに答える
+@MainActor
+final class SiteView: NSObject {
+    let service: Service
+    let web: WKWebView
+    private weak var shell: Shell?
+    private var ver = ""
+    private var falls: [Date] = []
+    private var eye: NSKeyValueObservation?
+    private var want: URL?
+
+    init(_ s: Service, _ shell: Shell) {
+        service = s
+        web = s.web(shell.view.bounds)
+        self.shell = shell
+        super.init()
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        // 受け口は、サイトからは見えない側(defaultClient)にだけ置く
+        web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .defaultClient, name: "futa")
+        arm()
+        eye = web.observe(\.estimatedProgress, options: [.new]) { [weak self] w, _ in
+            MainActor.assumeIsolated { self?.shell?.loading(w.estimatedProgress) }
+        }
+    }
+
+    func close() {
+        eye = nil
+        let u = web.configuration.userContentController
+        u.removeAllScriptMessageHandlers()
+        u.removeAllUserScripts()
+        web.navigationDelegate = nil
+        web.uiDelegate = nil
+        web.stopLoading()
+        web.removeFromSuperview()
+    }
+
+    /// 台本を(新しい版が届いていれば入れ替えて)差し込む
+    private func arm() {
+        let p = Scripts.shared.pack
+        guard p.ver != ver || ver.isEmpty else { return }
+        ver = p.ver
+        let u = web.configuration.userContentController
+        u.removeAllUserScripts()
+        #if SELFTEST
+        for (code, world) in Demo.scripts { u.addUserScript(WKUserScript(source: code, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)) }
+        #endif
+        u.addUserScript(WKUserScript(source: p.hook, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        u.addUserScript(WKUserScript(source: p.view, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+    }
+
+    func go(_ url: URL) {
+        want = url
+        #if SELFTEST
+        if let html = Demo.page(url) {
+            web.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
+            return
+        }
+        #endif
+        web.load(URLRequest(url: url))
+    }
+
+    func again() {
+        if web.url == nil || web.url?.scheme == "about" { go(want ?? service.home) } else { web.reload() }
+    }
+
+    /// 字幕の画面を見ている間は、ページそのものが動かないようにする
+    func still(_ on: Bool) {
+        let v = web.scrollView
+        if on {
+            v.setZoomScale(v.minimumZoomScale, animated: false)
+            v.setContentOffset(.zero, animated: false)
+        }
+        v.isScrollEnabled = !on
+        v.pinchGestureRecognizer?.isEnabled = !on
+        web.allowsBackForwardNavigationGestures = !on
+    }
+
+    // MARK: 台本へ
+
+    private var frameNow: [String: Double] {
+        let b = web.bounds
+        let s = web.safeAreaInsets
+        return ["w": Double(b.width), "h": Double(b.height), "l": Double(s.left), "r": Double(s.right), "t": Double(s.top), "b": Double(s.bottom)]
+    }
+
+    func sendFrame() {
+        web.callAsyncJavaScript("if (window.FutaView) FutaView.frame(g)", arguments: ["g": frameNow], in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    func report(_ done: @escaping (String, [String: Any]) -> Void) {
+        let head = "アプリ \(Build.number) 台本 \(Scripts.shared.pack.ver)\niOS \(UIDevice.current.systemVersion) \(Build.model)\n"
+        var once = false
+        let end = { (t: String, d: [String: Any]) in
+            if once { return }
+            once = true
+            done(head + t, d)
+        }
+        // 台本が返事をしないときも、10秒で切り上げて分かる所まで見せる
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            end("台本から返事がありません\n\(self?.web.url?.host ?? "ページなし")", ["error": "返事なし", "host": self?.web.url?.host ?? ""])
+        }
+        web.callAsyncJavaScript("return window.FutaView ? await FutaView.report() : null", arguments: [:], in: nil, in: .defaultClient) { r in
+            guard case let .success(v) = r, let o = v as? [String: Any], let t = o["text"] as? String else { return end("このページでは、台本が動いていません", ["error": "台本なし"]) }
+            end(t, o["data"] as? [String: Any] ?? [:])
+        }
+    }
+}
+
+// MARK: - 台本からの頼みごと
+
+extension SiteView: WKScriptMessageHandlerWithReply {
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard m.frameInfo.isMainFrame, let o = m.body as? [String: Any], let name = o["name"] as? String else { return replyHandler(nil, "だめ") }
+        let b = o["body"] as? [String: Any] ?? [:]
+        let later = { (work: @escaping () async throws -> Any) in
+            Task { @MainActor in
+                do { replyHandler(try await work(), nil) } catch { replyHandler(nil, error.localizedDescription) }
+            }
+            return
+        }
+        switch name {
+        case "start":
+            let k = Keep.shared
+            replyHandler(["prefs": k.json("prefs") ?? NSNull(), "picks": k.json("picks") ?? NSNull(), "has": ["book"], "frame": frameNow] as [String: Any], nil)
+        case "keep":
+            if let n = b["name"] as? String, ["prefs", "picks"].contains(n), let v = b["value"] { Keep.shared.set(v, n) }
+            replyHandler(true, nil)
+        case "screen":
+            shell?.watch(b["on"] as? Bool ?? false)
+            replyHandler(true, nil)
+        case "buzz":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            replyHandler(true, nil)
+        case "watch":
+            Keep.shared.seen(b)
+            Sync.watch(b)
+            replyHandler(true, nil)
+        case "log":
+            Log.add(b["kind"] as? String ?? "記録", b)
+            replyHandler(true, nil)
+        case "book":
+            guard let w = b["word"] as? String, !w.isEmpty else { return replyHandler(nil, "言葉がありません") }
+            let v = UIReferenceLibraryViewController(term: w)
+            v.modalPresentationStyle = .formSheet
+            shell?.present(v, animated: true)
+            replyHandler(true, nil)
+        case "get":
+            let u = b["url"] as? String ?? ""
+            later { try await Cloud.subtitle(u) }
+        case "cloud":
+            let a = b["action"] as? String ?? ""
+            switch a {
+            case "explain", "yaku": later { try await Cloud.ai(b) }
+            case "save", "unsave": later { try await Cloud.rpc(a, b) }
+            default: replyHandler(nil, "知らない頼みごと")
+            }
+        default:
+            replyHandler(nil, "知らない頼みごと")
+        }
+    }
+}
+
+// MARK: - ページの移り変わり
+
+extension SiteView: WKNavigationDelegate {
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences p: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        // 純正アプリや App Store を開こうとする住所は、ここで止める
+        guard let s = a.request.url?.scheme?.lowercased(), ["https", "http", "about", "blob", "data"].contains(s) else { return decisionHandler(.cancel, p) }
+        if a.targetFrame?.isMainFrame ?? true {
+            arm()
+            p.preferredContentMode = service.desktop ? .desktop : .mobile
+        }
+        // +2 は「純正アプリに渡さず、このまま開く」(https の住所でも、純正アプリが入っていると横取りされるため)
+        decisionHandler(WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow, p)
+    }
+
+    func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(r.canShowMIMEType ? .allow : .cancel)
+    }
+
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+        shell?.trouble(false)
+        shell?.watch(false) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く
+    }
+
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { sendFrame() }
+
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        let e = e as NSError
+        if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain" { return } // こちらで止めたもの
+        shell?.trouble(true)
+    }
+
+    // 端末の都合で中身が止められたら、開き直す(続けて起きるときは、本人に任せる)
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        shell?.watch(false)
+        falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
+        Log.add("落ちた", ["service": service.rawValue, "n": falls.count])
+        if falls.count <= 3 { w.reload() } else { shell?.trouble(true) }
+    }
+}
+
+// MARK: - 確認の窓・新しい窓
+
+extension SiteView: WKUIDelegate {
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = a.request.url, ["https", "http"].contains(u.scheme?.lowercased() ?? "") { w.load(a.request) } // 新しい窓は作らず、同じ画面で開く
+        return nil
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = UIAlertController(title: nil, message: m, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        ask(a)
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = UIAlertController(title: nil, message: m, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { _ in completionHandler(false) })
+        a.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        ask(a)
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt m: String, defaultText t: String?, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        let a = UIAlertController(title: nil, message: m, preferredStyle: .alert)
+        a.addTextField { $0.text = t }
+        a.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { _ in completionHandler(nil) })
+        a.addAction(UIAlertAction(title: "OK", style: .default) { [weak a] _ in completionHandler(a?.textFields?.first?.text ?? "") })
+        ask(a)
+    }
+
+    private func ask(_ a: UIAlertController) {
+        var top: UIViewController? = shell
+        while let x = top?.presentedViewController { top = x }
+        top?.present(a, animated: true)
+    }
+
+    // カメラとマイクは、どのサイトにも使わせない
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(.deny)
+    }
+}

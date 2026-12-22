@@ -1,0 +1,449 @@
+"""つなぎ役(3つのサービス)の試験。本物の住所に作りもののページを返し、台本を2つの世界に分けて差し込む。
+  python -I test/sites.py            … 全部
+  python -I test/sites.py netflix    … 名前に netflix を含むものだけ
+"""
+import io, json, os, re, struct, sys, time, traceback
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'test'))
+from edge import Browser  # noqa: E402
+
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+
+
+def read(p):
+    return io.open(os.path.join(ROOT, p), encoding='utf-8').read()
+
+
+def wav(sec, hz=3000):
+    n = sec * hz
+    return b'RIFF' + struct.pack('<I', 36 + n) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, hz, hz, 1, 8) + b'data' + struct.pack('<I', n) + b'\x80' * n
+
+
+LONG, SHORT = wav(640), wav(30)
+NUM = 'zero one two three four five six seven eight nine ten eleven twelve'.split()
+
+
+# 3秒に1つ。5つに1つは同じ文(時刻合わせで迷いやすい形)
+def cues(lang, m):
+    out = []
+    for i in range(190):
+        s = 3 * i + 0.5
+        if lang == 'en':
+            t = 'Yeah.' if i % 5 == 4 else f'This is line {i} of story {m}.'
+        else:
+            t = 'うん' if i % 5 == 4 else f'{m}話の{i}行目です'
+        out.append((s, s + 2.6, t))
+    return out
+
+
+def clock(t, sep='.'):
+    return '%02d:%02d:%02d%s%03d' % (t // 3600, t // 60 % 60, t % 60, sep, round(t % 1 * 1000))
+
+
+def vtt(cs):
+    return 'WEBVTT\n\nNOTE Profile: webvtt-lssdh-ios8\n\n' + '\n'.join(f'{i + 1}\n{clock(s)} --> {clock(e)} position:50.00%,middle align:middle size:80.00% line:84.67% \n<c.bg_transparent>{t}</c.bg_transparent>\n' for i, (s, e, t) in enumerate(cs))
+
+
+def ttml(cs, lang):
+    return f'<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:timeBase="media" xml:lang="{lang}"><body><div>' + ''.join(f'<p begin="{clock(s)}" end="{clock(e)}">{t}</p>' for s, e, t in cs) + '</div></body></tt>'
+
+
+def media(data):
+    def f(u, r):
+        h = {k.lower(): v for k, v in r['headers'].items()}
+        m = re.match(r'bytes=(\d+)-(\d*)', h.get('range', ''))
+        head = {'content-type': 'audio/wav', 'accept-ranges': 'bytes'}
+        if not m:
+            return 200, head, data
+        a = int(m.group(1))
+        z = min(int(m.group(2) or len(data) - 1), len(data) - 1)
+        return 206, {**head, 'content-range': f'bytes {a}-{z}/{len(data)}'}, data[a:z + 1]
+    return f
+
+
+HTML = {'content-type': 'text/html; charset=utf-8'}
+CORS = {'access-control-allow-origin': '*', 'content-type': 'text/plain; charset=utf-8'}
+fails = {}  # 住所に含まれる字 → わざと返す失敗の番号
+
+
+def nf_sub(u, r):
+    for k, v in fails.items():
+        if k in u:
+            return v, CORS, ''
+    m, tid, form = parse_qs(urlsplit(u).query)['t'][0].split('.', 2)
+    lang = tid.split(';')[2]
+    cs = cues(lang, int(m) % 10)
+    return 200, CORS, vtt(cs) if form.startswith('webvtt') else ttml(cs, lang)
+
+
+def pv_res(u, r):
+    q = {k: v[0] for k, v in parse_qs(urlsplit(u).query).items()}
+    if r['method'] == 'OPTIONS':
+        return 200, {'access-control-allow-origin': 'https://www.amazon.co.jp', 'access-control-allow-headers': 'content-type', 'access-control-allow-credentials': 'true'}, ''
+    b = json.loads(r.get('postData') or '{}')
+    n = q['titleId'][-1]
+    f = lambda l, x='': f'https://cf-timedtext.aux.pv-cdn.net/{n}/{l}{x}.ttml2'
+    subs = [{'url': f('en-us', '-sdh'), 'languageCode': 'en-us', 'displayName': 'English [CC]', 'type': 'Sdh', 'subtype': 'Dialog', 'format': 'TTMLv2'},
+            {'url': f('en-us'), 'languageCode': 'en-us', 'displayName': 'English', 'type': 'Subtitle', 'subtype': 'Dialog', 'format': 'TTMLv2'},
+            {'url': f('ja-jp'), 'languageCode': 'ja-jp', 'displayName': '日本語', 'type': 'Subtitle', 'subtype': 'Dialog', 'format': 'TTMLv2'}]
+    o = {'vodPlaybackUrls': {'result': {'playbackUrls': {'fullTitleDurationMs': 595000 if q.get('ads') else 640000, 'intraTitlePlaylist': [{'type': 'Main', 'defaultAudioTrackId': 'en-us_dialog_0', 'audioTracks': [
+        {'audioTrackId': 'ja-jp_dialog_0', 'languageCode': 'ja-jp', 'displayName': '日本語', 'audioSubtype': 'dialog'},
+        {'audioTrackId': 'en-us_dialog_0', 'languageCode': 'en-us', 'displayName': 'English', 'audioSubtype': 'dialog'},
+        {'audioTrackId': 'en-us_descriptive_0', 'languageCode': 'en-us', 'displayName': 'English [Audio Description]', 'audioSubtype': 'descriptive'}]}]}}}}
+    if b.get('timedTextUrlsRequest'):
+        o['timedTextUrls'] = {'result': {'subtitleUrls': subs, 'forcedNarrativeUrls': []}}
+    return 200, {'content-type': 'application/json', 'access-control-allow-origin': 'https://www.amazon.co.jp', 'access-control-allow-credentials': 'true'}, json.dumps(o)
+
+
+def pv_sub(u, r):
+    for k, v in fails.items():
+        if k in u:
+            return v, CORS, ''
+    n, l = re.search(r'/(\d)/([a-z]+)', u).groups()
+    return 200, CORS, ttml(cues(l, int(n)), l)
+
+
+def pv_cues(u, r):
+    return 200, {'content-type': 'application/json'}, json.dumps(cues('en', int(u[-1])))
+
+
+RULES = [
+    (r'/fake/silence\.wav', media(LONG)),
+    (r'/fake/short\.wav', media(SHORT)),
+    (r'^https://www\.netflix\.com/', lambda u, r: (200, HTML, read('test/pages/netflix.html'))),
+    (r'nflxvideo\.net/', nf_sub),
+    (r'/fake/cues\.json', pv_cues),
+    (r'GetVodPlaybackResources', pv_res),
+    (r'cf-timedtext', pv_sub),
+    (r'^https://www\.amazon\.co\.jp/', lambda u, r: (200, HTML, read('test/pages/prime.html'))),
+    (r'^https?://', lambda u, r: (404, {}, '')),
+]
+
+
+class Case:
+    def __init__(self, b, url, native=''):
+        self.t = t = b.tab()
+        self.ok = 0
+        self.ng = []
+        t.size(874, 402)
+        t.serve(RULES)
+        t.inject(read('app/hook.js'))
+        t.inject(read('test/native.js') + '\n' + native + '\n' + read('app/view.js'), 'futa')
+        t.go(url)
+
+    def check(self, name, v, more=''):
+        if v:
+            self.ok += 1
+        else:
+            self.ng.append(name + ('  … ' + str(more) if more != '' else ''))
+
+    def f(self, s):
+        return self.t.js(s, 'futa')
+
+    def wait(self, s, sec=12):
+        return self.t.until(s, sec, 'futa')
+
+    # 画面にいま出ている、上の段と下の段の字
+    def shown(self):
+        return json.loads(self.f("(() => { const c = FutaView.cur; if (!c || !c.ui) return '[null,null]'; const n = c.ui.now; return JSON.stringify([n.cur.a.map((i) => n.A[i].t).join('/'), n.cur.b.map((i) => n.B[i].t).join('/')]); })()"))
+
+    def st(self):
+        return json.loads(self.f("(() => { const c = FutaView.cur, V = FutaView; return JSON.stringify({ id: V.site.id(), ui: !!(c && c.ui), a: c && c.a && c.a.label, b: c && c.b && c.b.label, rest: !!(c && c.ui && c.ui.now.rest), cls: document.documentElement.className, clock: V.site.clock(), t: V.site.video() && V.site.video().currentTime, why: V.link.why, note: c && c.ui && c.ui.host.shadowRoot.querySelector('.note').textContent }); })()"))
+
+    def page(self, s):
+        return self.t.js(s)
+
+
+READY = 'FutaView.cur && FutaView.cur.ui && FutaView.cur.a && FutaView.cur.b ? 1 : 0'
+
+
+def netflix_futsuu(b):
+    c = Case(b, 'https://www.netflix.com/browse')
+    c.wait('FutaView.link ? 1 : 0')
+    c.check('一覧の画面では何もしない', not c.st()['ui'])
+    c.page("history.pushState({}, '', '/watch/81000001'); dispatchEvent(new PopStateEvent('popstate'))")
+    c.check('再生が始まると自動で開き、字幕が2つ出る', c.wait(READY), c.st())
+    s = c.st()
+    c.check('上の段は、音の説明つきでない英語', s['a'] == '英語', s)
+    c.check('下の段は日本語', s['b'] == '日本語', s)
+    c.check('字幕の形式を1つ多く頼んだ', c.page("asked.every((p) => p.profiles.includes('webvtt-lssdh-ios8') && p.profiles.length === 8)"), c.page('JSON.stringify(asked)'))
+    c.check('頼みの、ほかの所は変えない', c.page('asked[0].supportsPartialHydration === true && asked[0].viewableId === 81000001'))
+    c.check('画面の字幕は変えずに読み込んだ', c.page("calls.some((x) => x[0] === 'hydrate') && !calls.some((x) => x[0] === 'text')"), c.page('JSON.stringify(calls)'))
+    c.f("FutaView.site.seek(31)")
+    c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
+    time.sleep(0.5)
+    c.check('同じ時刻の英語と日本語が並ぶ', c.shown() == ['This is line 10 of story 1.', '1話の10行目です'], c.shown())
+    c.check('移動はプレーヤーに頼む(動画の時刻を直接書かない)', c.page("calls.some((x) => x[0] === 'seek' && x[1] === 31000)"))
+    c.check('もとの字幕は隠れる', c.page("getComputedStyle(document.querySelector('.player-timedtext')).visibility") == 'hidden')
+    c.check('題と話の名前が取れる', c.f('JSON.stringify(FutaView.site.title())') and json.loads(c.f('JSON.stringify(FutaView.site.title())')) == {'title': '作りものの物語', 'part': 'シーズン1 第1話 はじまり', 'type': 'show'}, c.f('JSON.stringify(FutaView.site.title())'))
+    c.check('横向きと画面の帯隠しを頼んだ', c.f("JSON.stringify(__named('screen').map((x) => x.body.on))") == '[true]')
+    # 速さ
+    c.f("FutaView.cur.ui.host.shadowRoot; FutaView.cur.ui.again()")
+    time.sleep(0.4)
+    c.check('もう一度: 文の頭へ', c.page("calls.filter((x) => x[0] === 'seek').length") == 2, c.page('JSON.stringify(calls.slice(-4))'))
+    c.f('FutaView.cur.ui.again()')  # 0.9秒以内なので1つ前の文
+    time.sleep(1.1)
+    c.f('FutaView.cur.ui.again()')
+    time.sleep(0.3)
+    c.check('聞いている途中でもう1回押すと、ゆっくり', c.page("calls.some((x) => x[0] === 'rate' && x[1] < 1)"), c.page('JSON.stringify(calls.slice(-4))'))
+    # サイトのボタン
+    c.page('site.skip(true)')
+    time.sleep(0.9)
+    c.check('イントロを飛ばすボタンが、こちらの画面にも出る', c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.extra button')].map((x) => x.textContent).join()") == 'イントロを飛ばす', c.f("FutaView.cur.ui.host.shadowRoot.querySelector('.extra') && FutaView.cur.ui.host.shadowRoot.querySelector('.extra').textContent"))
+    c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.extra button')][0].click()")
+    c.check('押すと、サイトのボタンが押される', c.page("calls.some((x) => x[0] === 'skip')"))
+    c.page('site.skip(false)')
+    c.page('site.still(true)')
+    c.check('確認の窓が出たら引っ込む', c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 3), c.st())
+    c.check('引っ込んでいるあいだは、もとの字幕を見せる', 'futa-hide' not in c.st()['cls'], c.st())
+    c.page('site.still(false)')
+    c.check('答えると戻る', c.wait('FutaView.cur.ui.now.rest ? 0 : 1', 3), c.st())
+    # 次の話
+    c.page('site.next(81000002)')
+    c.check('次の話でも、自動で字幕が2つ出る', c.wait("FutaView.cur && FutaView.cur.id === '81000002' && FutaView.cur.a && FutaView.cur.b ? 1 : 0"), c.st())
+    c.f('FutaView.site.seek(31)')
+    c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
+    time.sleep(0.5)
+    c.check('次の話の字幕になっている', c.shown() == ['This is line 10 of story 2.', '2話の10行目です'], c.shown())
+    c.f('FutaView.leave()')
+    time.sleep(0.8)
+    c.check('戻ると、画面を閉じて、入る前のページへ', not c.st()['ui'] and c.page('location.pathname') == '/browse', c.page('location.href'))
+    return c
+
+
+def netflix_kokoku(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=ads')
+    c.check('広告入りプランでも開く', c.wait(READY), c.st())
+    c.f('FutaView.site.seek(31)')
+    c.wait("FutaView.site.video().currentTime > 60 ? 1 : 0")
+    time.sleep(0.6)
+    c.check('広告の長さぶんずれた時刻を直して、正しい字幕が出る', c.shown() == ['This is line 10 of story 1.', '1話の10行目です'], [c.shown(), c.st()])
+    c.f("FutaView.cur.ui.now && FutaView.site.rate(0.75)")
+    c.page('site.adOn(true)')
+    c.check('広告のあいだは引っ込む', c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 3), c.st())
+    c.check('広告のあいだの知らせ', '広告' in c.st()['note'], c.st())
+    c.page('site.adOn(false)')
+    c.check('広告が終わると戻る', c.wait('FutaView.cur.ui.now.rest ? 0 : 1', 3), c.st())
+    return c
+
+
+def netflix_yobi(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=nohydrate')
+    c.check('そっと読み込む道がだめでも、切り替えて取れる', c.wait(READY, 25), c.st())
+    time.sleep(0.8)
+    x = json.loads(c.page("JSON.stringify(calls.filter((x) => x[0] === 'text').map((x) => x[1]))"))
+    c.check('切り替えたあと、もとの字幕に戻す', x and x[-1] == 'T:2:0;1;en;1;1;0;', x)
+    return c
+
+
+def netflix_saigo(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=nohydrate,noswap')
+    c.check('どの道もだめなときは、1回だけ開き直して全部もらう', c.wait(READY, 40), c.st())
+    c.check('開き直したときだけ「全部ください」と頼む', c.page('asked[0].supportsPartialHydration') is False, c.page('JSON.stringify(asked)'))
+    return c
+
+
+def netflix_fukikae(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=dub')
+    c.check('吹替で始まっても開く', c.wait(READY, 15), c.st())
+    c.check('もとの声に1回だけ戻す', c.page("JSON.stringify(calls.filter((x) => x[0] === 'audio'))") == '[["audio","A:2:1;2;en;0;1;"]]', c.page("JSON.stringify(calls.filter((x) => x[0] === 'audio'))"))
+    return c
+
+
+def netflix_nihongonashi(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=noja')
+    c.check('日本語字幕の無い作品は、訳を作って出す', c.wait("FutaView.cur && FutaView.cur.b && FutaView.cur.b.id === 'yaku' ? 1 : 0", 20), c.st())
+    c.f('FutaView.site.seek(31)')
+    time.sleep(1.5)
+    c.check('訳が、同じ時刻の英語の下に出る', c.shown()[1].startswith('訳「'), c.shown())
+    n = json.loads(c.f("JSON.stringify(__named('cloud').map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
+    c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 14 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
+    return c
+
+
+def netflix_oboeru(b):
+    pre = "__native.start = { prefs: { mode: 'a', size: 1.2, rate: 0.9 }, picks: { t: {}, o: { en: { a: { lang: 'en' }, b: 0 } } }, has: [] };"
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.check('前に「下の段なし」を選んでいたら、日本語は出さない', c.wait('FutaView.cur && FutaView.cur.ui && FutaView.cur.a ? 1 : 0', 15) and c.st()['b'] is None, c.st())
+    c.check('前に決めた速さで始まる', c.page("calls.some((x) => x[0] === 'rate' && x[1] === 0.9)"), c.page('JSON.stringify(calls)'))
+    c.f("(() => { const u = FutaView.cur.ui; u.toggle(); u.toggle(); })()")
+    c.f("(() => { const L = FutaView.site.tracks(); const s = FutaView.cur.ui.host.shadowRoot; })()")
+    return c
+
+
+def netflix_kowareta(b):
+    fails['T:2:0;1;ja;0;0;0;'] = 403
+    try:
+        c = Case(b, 'https://www.netflix.com/watch/81000001')
+        c.check('ふつうの日本語が取れないときは、音の説明つきの日本語を使う', c.wait(READY, 25) and c.st()['b'] == '日本語 (CC)', c.st())
+    finally:
+        fails.clear()
+    return c
+
+
+ERR = "(() => { const e = document.createElement('div'); e.className = '%s'; e.innerHTML = '%s'; document.body.append(e); window.__e = e; })()"
+
+
+def netflix_era(b):
+    c = Case(b, 'https://www.netflix.com/browse')
+    c.wait('FutaView.link ? 1 : 0')
+    r = json.loads(c.f('FutaView.report().then((x) => JSON.stringify(x))'))
+    c.check('しらべる: 作品の画面でないとき', r['text'].startswith('作品を見る画面ではないようです'), r['text'][:200])
+    c.page("history.pushState({}, '', '/watch/81000001'); dispatchEvent(new PopStateEvent('popstate'))")
+    c.wait(READY)
+    r = json.loads(c.f('FutaView.report().then((x) => JSON.stringify(x))'))
+    c.check('しらべる: 字幕が2つとも出ているとき', '字幕は2つともそろっています(英語・日本語)' in r['text'] and '下の段: 日本語 190行' in r['text'], r['text'][:700])
+    c.check('しらべる: 記録に付ける中身', r['data']['service'] == 'netflix' and r['data']['見る画面'] is True and r['data']['つなぎ役']['一覧'], r['data'])
+    c.check('見られたことを、1回だけ記録', c.wait("__named('log').some((x) => x.body.kind === '見られた') ? 1 : 0", 10), c.f("JSON.stringify(__named('log').map((x) => x.body))"))
+    c.page(ERR % ('nfp-fatal-error-view', '<h1>おっと、問題が発生しました</h1><p>予期しないエラーが発生しました。</p><span>エラーコード: M7361-1254-80070005</span>'))
+    c.check('エラーの画面が出たら引っ込む', c.wait('FutaView.cur && FutaView.cur.ui.now.rest ? 1 : 0', 4) and 'サイト側のエラー' in c.st()['note'], c.st())
+    time.sleep(3)
+    x = json.loads(c.f("JSON.stringify(__named('log').map((x) => x.body).filter((x) => x.kind === 'サイトのエラー'))"))
+    c.check('エラーの番号つきで、1回だけ記録', len(x) == 1 and x[0]['code'] == 'M7361-1254-80070005' and x[0]['service'] == 'netflix' and '下の段' in x[0], x)
+    r = json.loads(c.f('FutaView.report().then((x) => JSON.stringify(x))'))
+    c.check('しらべる: エラーの番号と、次にすること', 'M7361-1254-80070005' in r['text'].split('\n')[0] and 'ログインからやり直す' in r['text'], r['text'][:300])
+    c.page('__e.remove()')
+    c.check('消えたら戻る', c.wait('FutaView.cur.ui.now.rest ? 0 : 1', 4), c.st())
+    return c
+
+
+def prime_era(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    c.wait(READY)
+    c.page(ERR % ('modal', '<div><h2 class="atvwebplayersdk-video-unavailable-error">動画を再生できません</h2><p>問題が発生しました。エラーコード: 7031</p></div>'))
+    c.check('プライムのエラーでも引っ込む', c.wait('FutaView.cur && FutaView.cur.ui.now.rest ? 1 : 0', 4) and 'サイト側のエラー' in c.st()['note'], c.st())
+    time.sleep(1)
+    x = json.loads(c.f("JSON.stringify(__named('log').map((x) => x.body).filter((x) => x.kind === 'サイトのエラー'))"))
+    c.check('番号つきで記録', len(x) == 1 and x[0]['code'] == '7031' and '動画を再生できません' in x[0]['text'], x)
+    return c
+
+
+def prime_futsuu(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/')
+    c.wait('FutaView.link ? 1 : 0')
+    time.sleep(1.2)
+    c.check('作品のページの予告編では開かない', not c.st()['ui'], c.st())
+    c.page("document.getElementById('go').click()")
+    c.check('再生すると自動で開き、字幕が2つ届く', c.wait(READY), c.st())
+    s = c.st()
+    c.check('音の説明つきでない英語と日本語', [s['a'], s['b']] == ['English', '日本語'], s)
+    c.check('広告の無い作品は、はじめから時刻が合っている', s['clock']['ok'] and s['clock']['off'] == 0, s)
+    c.f('FutaView.site.seek(31)')
+    c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
+    time.sleep(0.6)
+    c.check('同じ時刻の英語と日本語が並ぶ', c.shown() == ['This is line 10 of story 1.', '1話の10行目です'], c.shown())
+    c.check('もとの字幕は見えなくする(読み取りは続ける)', c.page("getComputedStyle(document.querySelector('.atvwebplayersdk-captions-text')).opacity") == '0')
+    c.check('題と話の名前が取れる', json.loads(c.f('JSON.stringify(FutaView.site.title())')) == {'title': '作りものの物語', 'part': 'シーズン2 第1話 はじまり'}, c.f('JSON.stringify(FutaView.site.title())'))
+    c.check('はじめての人は、字幕を出した状態から始める', c.page("localStorage.getItem('atvwebplayersdk_html5_previous_captions')") == '{"language":"en","type":"Subtitle","subtype":"Dialog"}')
+    c.page('site.skip(true)')
+    time.sleep(0.9)
+    c.check('イントロを飛ばす', c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.extra button')].map((x) => x.textContent).join()") == 'イントロを飛ばす')
+    c.page('site.skip(false); site.still(true)')
+    c.check('確認の窓で引っ込む', c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 3))
+    c.page('site.still(false)')
+    c.check('答えると戻る', c.wait('FutaView.cur.ui.now.rest ? 0 : 1', 3))
+    # 次の話(住所は変わらない)
+    c.page("site.next('amzn1.dv.gti.0002')")
+    c.check('住所が変わらなくても、次の話の字幕になる', c.wait("FutaView.cur && /2$/.test(FutaView.cur.id) && FutaView.cur.a && FutaView.cur.b && FutaView.site.clock().ok ? 1 : 0", 20), c.st())
+    c.f('FutaView.site.seek(31)')
+    c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
+    time.sleep(0.6)
+    c.check('次の話の中身', c.shown() == ['This is line 10 of story 2.', '2話の10行目です'], c.shown())
+    c.f('FutaView.leave()')
+    time.sleep(0.6)
+    c.check('戻ると、サイトの閉じるボタンが押される', c.page("calls.some((x) => x[0] === 'close')") and not c.st()['ui'], c.st())
+    time.sleep(4)
+    c.check('閉じたあとは何も出さない', not c.st()['ui'] and not c.st()['id'], c.st())
+    return c
+
+
+def prime_kokoku(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=ads')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    time.sleep(2.5)
+    c.check('広告から始まるときは、まだ開かない', not c.st()['ui'], c.st())
+    c.page('site.adOn(false); site.v.currentTime = 45')
+    c.check('広告が終わると開く', c.wait(READY, 10), c.st())
+    s = c.st()
+    c.check('ずれが分かるまでは、サイトの字幕を見せておく', s['clock']['ok'] or 'futa-hide' not in s['cls'], s)
+    c.check('画面の字幕から、45秒のずれを割り出す', c.wait('FutaView.site.clock().ok ? 1 : 0', 12) and abs(c.st()['clock']['off'] + 45) < 0.3, c.st())
+    c.f('FutaView.site.seek(31)')
+    time.sleep(1.5)
+    x = c.shown()
+    c.check('正しい字幕が出る', x == ['This is line 10 of story 1.', '1話の10行目です'], [x, c.st()])
+    c.page('site.adOn(true)')
+    c.check('途中の広告で引っ込む', c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 3))
+    c.page('site.adOn(false)')
+    c.check('広告のあと、合わせ直して戻る', c.wait('!FutaView.cur.ui.now.rest && FutaView.site.clock().ok ? 1 : 0', 12), c.st())
+    c.f('FutaView.site.seek(301)')
+    time.sleep(0.6)
+    c.check('大きく移った直後は、合わせ直すまでサイトの字幕にまかせる', 'futa-hide' not in c.st()['cls'] or c.st()['clock']['ok'], c.st())
+    c.wait('FutaView.site.clock().ok ? 1 : 0', 12)
+    time.sleep(3)
+    x = json.loads(c.f("(() => { const v = FutaView.site.video(), k = FutaView.site.clock(); return JSON.stringify([v.currentTime + k.off, k.off]); })()"))
+    c.check('合わせ直したあとも、ずれは同じ', abs(x[1] + 45) < 0.3, x)
+    return c
+
+
+def prime_okure(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=late')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    c.check('一覧に字幕が無いときは、字幕だけ1回頼み直す', c.wait(READY, 15), c.st())
+    return c
+
+
+def prime_jimakunashi(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=capoff,ads')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    c.t.until('window.site')
+    c.page('site.adOn(false); site.v.currentTime = 45')
+    c.check('字幕は届く', c.wait(READY, 15), c.st())
+    c.check('画面に字幕が出ないままなら、ずれ無しとみなして出す', c.wait('FutaView.site.clock().ok ? 1 : 0', 40), c.st())
+    return c
+
+
+def prime_koe(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("localStorage.setItem('websdk_previous_audio_track', JSON.stringify({ id: 'ja-jp_dialog_0' })); document.getElementById('go').click()")
+    c.wait(READY, 15)
+    c.check('吹替だったら、もとの声に戻す', c.t.until("calls.some((x) => x[0] === 'audio' && x[1] === 'English')", 6), c.page('JSON.stringify(calls)'))
+    return c
+
+
+def main():
+    names = [n for n in globals() if re.match(r'(netflix|prime)_', n) and callable(globals()[n])]
+    want = sys.argv[1:]
+    names = [n for n in names if not want or any(w in n for w in want)]
+    b = Browser()
+    bad = 0
+    try:
+        for n in names:
+            t0 = time.time()
+            try:
+                c = globals()[n](b)
+                ng = c.ng
+                ok = c.ok
+                logs = c.t.logs
+            except Exception:
+                ng, ok, logs = ['止まった: ' + traceback.format_exc()[-900:]], 0, []
+            bad += bool(ng)
+            print('×' if ng else '○', n, ok, '合格', '(%d秒)' % (time.time() - t0))
+            for x in ng:
+                print('  -', x[:900])
+            for x in [x for x in logs if '404' not in x and '403' not in x][:6]:
+                print('    ', x[:300])
+    finally:
+        b.close()
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

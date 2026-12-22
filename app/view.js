@@ -1,0 +1,3027 @@
+/* link.js */
+// B(画面の側)の土台。A との会話・通信・小さな道具。
+// A から届く物は、サイトの中を通ってきたただの「データ」として扱う(アプリへの命令の材料にしない)。
+(function (root) {
+  'use strict';
+  root.FutaSites = root.FutaSites || {};
+
+  root.FutaLink = function (native) {
+    const doc = document;
+    const waits = new Map();
+    const hears = new Set();
+    let n = 0;
+    doc.addEventListener('futa:a', (e) => {
+      let m;
+      try {
+        m = JSON.parse(e.detail);
+      } catch (x) {
+        return;
+      }
+      if (m.k === 're') {
+        const w = waits.get(m.id);
+        if (w) {
+          waits.delete(m.id);
+          w(m);
+        }
+        return;
+      }
+      for (const f of [...hears]) f(m);
+    });
+    const post = (o) => doc.dispatchEvent(new CustomEvent('futa:b', { detail: JSON.stringify(o) }));
+
+    const L = {
+      why: '',
+      hear: (f) => hears.add(f),
+      hello: () => post({ k: 'hello' }),
+      // すぐ答えの出ること。だめなら null
+      ask(name, ...args) {
+        const id = ++n;
+        let r = null;
+        waits.set(id, (m) => (r = m));
+        post({ k: 'cmd', id, name, args });
+        waits.delete(id);
+        if (r && r.err) L.why = name + ': ' + r.err;
+        return r && !r.err ? r.v : null;
+      },
+      // 時間のかかること
+      later(name, ms, ...args) {
+        const id = ++n;
+        return new Promise((ok, ng) => {
+          const t = setTimeout(() => {
+            waits.delete(id);
+            ng(new Error(name + ': 返事がありません'));
+          }, ms);
+          waits.set(id, (m) => {
+            clearTimeout(t);
+            if (m.err) ng(new Error(m.err));
+            else ok(m.v);
+          });
+          post({ k: 'cmd', id, name, args });
+        });
+      },
+      // 字幕ファイルを取る。ふつうに取れないときだけ、アプリに頼む
+      async text(url, opt) {
+        try {
+          const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...opt });
+          if (!r.ok) throw Object.assign(new Error('通信 ' + r.status), { status: r.status });
+          return await r.text();
+        } catch (e) {
+          if (e.status && e.status < 500) throw e;
+          const t = await native('get', { url }).catch(() => null);
+          if (typeof t !== 'string') throw e;
+          return t;
+        }
+      },
+      // 何本か控えのある住所を、順にためす
+      async texts(urls, opt) {
+        let err;
+        for (const u of urls.slice(0, 4)) {
+          try {
+            return await L.text(u, opt);
+          } catch (e) {
+            err = e;
+          }
+        }
+        throw err || new Error('住所がありません');
+      },
+    };
+    return L;
+  };
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  root.FutaKit = {
+    sleep,
+    // 条件がそろうまで待つ。そろった値を返す(だめなら空)
+    async until(f, ms, gap) {
+      const end = performance.now() + ms;
+      for (;;) {
+        const v = f();
+        if (v) return v;
+        if (performance.now() >= end) return null;
+        await sleep(gap || 150);
+      }
+    },
+    q: (s, r) => (r || document).querySelector(s),
+    qa: (s, r) => [...(r || document).querySelectorAll(s)],
+    // 目に見えているか
+    seen(e) {
+      if (!e || !e.isConnected) return false;
+      const r = e.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      return typeof e.checkVisibility === 'function' ? e.checkVisibility({ opacityProperty: false, visibilityProperty: true, checkVisibilityCSS: true }) : getComputedStyle(e).visibility !== 'hidden';
+    },
+    text: (e) => (e ? (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim() : ''),
+    // サイトの部品を押す
+    press(e) {
+      const t = e && (e.closest('button,[role=button],a') || e.querySelector('button,[role=button]') || e);
+      if (!t) return false;
+      t.click();
+      return true;
+    },
+    // 字幕ファイルの中身を、先頭を見て読み分ける
+    parse(s) {
+      const C = root.FutaCore;
+      const h = s.slice(0, 400).replace(/^\ufeff/, '').trimStart();
+      if (h.startsWith('WEBVTT')) return C.parseVtt(s);
+      if (h.startsWith('PK')) throw new Error('字が画像の字幕です');
+      if (h.startsWith('<')) {
+        const c = C.parseTtml(s);
+        if (c.image) throw new Error('字が画像の字幕です');
+        return c;
+      }
+      if (/^\d+\s*\n\d{1,2}:\d{2}/.test(h.replace(/\r/g, ''))) return C.parseVtt(s);
+      throw new Error('知らない形の字幕です');
+    },
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* core.js */
+// ふたじまくの芯。画面にも通信にも触らない部分だけをここに置く(どこでも試せるように)。
+// 1) いろいろな形の字幕ファイルを「始まり・終わり・文」の並びに直す
+// 2) 英語と日本語の区切りのずれをならして、同じセリフどうしを組にする
+// 3) くり返しの単位(1文)と、押せる単語に分ける
+(function (root) {
+  'use strict';
+
+  /* ---------- 文字の片づけ ---------- */
+
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lrm: '', rlm: '', hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', eacute: 'é', egrave: 'è', ntilde: 'ñ', ccedil: 'ç' };
+  function unent(s) {
+    return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, k) => {
+      if (k[0] === '#') {
+        const n = /^#x/i.test(k) ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+        return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+      }
+      const v = ENT[k.toLowerCase()];
+      return v === undefined ? m : v;
+    });
+  }
+
+  // 見えない文字を消し、行ごとに空白をそろえる
+  function tidy(s) {
+    return s
+      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+      .replace(/\{\\[^}]*\}/g, '')
+      .split('\n')
+      .map((l) => l.replace(/[\s\u00a0]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const byTime = (a, b) => a.s - b.s || a.e - b.e;
+
+  // 同じ時刻に2枚(上と下の話し手など)あるものは1枚にまとめ、並べ直す
+  function finish(cues) {
+    const out = [];
+    for (const c of cues.filter((c) => c.t && c.e > c.s).sort(byTime)) {
+      const p = out[out.length - 1];
+      if (p && Math.abs(p.s - c.s) < 0.02 && Math.abs(p.e - c.e) < 0.02) {
+        if (!p.t.split('\n').includes(c.t)) p.t += '\n' + c.t;
+      } else out.push(c);
+    }
+    return out;
+  }
+
+  /* ---------- WebVTT / SRT ---------- */
+
+  function clock(s) {
+    const m = /(?:(\d{1,3}):)?(\d{1,2}):(\d{2})[.,](\d{1,3})/.exec(s);
+    return m ? (m[1] ? +m[1] * 3600 : 0) + +m[2] * 60 + +m[3] + +m[4].padEnd(3, '0') / 1000 : NaN;
+  }
+
+  function parseVtt(src) {
+    const out = [];
+    for (const b of src.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
+      const lines = b.split('\n');
+      const i = lines.findIndex((l) => l.includes('-->'));
+      if (i < 0) continue;
+      const [a, z] = lines[i].split('-->');
+      const t = tidy(unent(lines.slice(i + 1).join('\n').replace(/<rt[^>]*>[\s\S]*?<\/rt>/gi, '').replace(/<[^>]*>/g, '')));
+      out.push({ s: clock(a), e: clock(z), t });
+    }
+    return finish(out);
+  }
+
+  /* ---------- TTML(DFXP・IMSC) ---------- */
+
+  function parseTtml(src) {
+    const head = (/<(?:[\w-]+:)?tt\b[^>]*>/.exec(src) || [''])[0];
+    const num = (re, d) => {
+      const m = re.exec(head);
+      return m ? +m[1] : d;
+    };
+    const tick = num(/tickRate="(\d+)"/, 0);
+    let fps = num(/[^b]frameRate="(\d+)"/i, 30);
+    const mul = /frameRateMultiplier="(\d+)[ :](\d+)"/.exec(head);
+    if (mul) fps = (fps * +mul[1]) / +mul[2];
+    const time = (v) => {
+      if (!v) return NaN;
+      let m = /^(\d+):(\d{2}):(\d{2})(?:([.,:])(\d+))?/.exec(v);
+      if (m) return +m[1] * 3600 + +m[2] * 60 + +m[3] + (m[5] ? (m[4] === ':' ? +m[5] / fps : +('0.' + m[5])) : 0);
+      m = /^([\d.]+)(h|ms|m|s|f|t)$/.exec(v);
+      if (!m) return NaN;
+      const n = +m[1];
+      return { h: n * 3600, m: n * 60, s: n, ms: n / 1000, f: n / fps, t: n / (tick || fps) }[m[2]];
+    };
+    const attrs = (s) => {
+      const o = {};
+      for (const m of s.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) o[m[1].replace(/^.*:/, '')] = m[2] === undefined ? m[3] : m[2];
+      return o;
+    };
+    // ふりがな(ruby の text)は、本文と混ざって読みにくくなるので外す
+    const isRuby = (v) => v === 'text' || v === 'textContainer' || v === 'delimiter';
+    const rubyStyle = new Set();
+    for (const m of src.matchAll(/<(?:[\w-]+:)?style\b([^>]*)>/g)) {
+      const a = attrs(m[1]);
+      if (a.id && isRuby(a.ruby)) rubyStyle.add(a.id);
+    }
+
+    const out = [];
+    const stack = [];
+    let p = null;
+    let image = false;
+    const re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+    const add = (s) => {
+      if (p && !stack.some((x) => x.skip)) p.b += s;
+    };
+    for (const m of src.matchAll(re)) {
+      if (m[1] !== undefined) add(m[1]);
+      else if (m[6] !== undefined) add(unent(m[6].replace(/\s+/g, ' ')));
+      else if (m[3]) {
+        const name = m[3].replace(/^.*:/, '');
+        if (m[2]) {
+          while (stack.length && stack.pop().name !== name);
+          if (name === 'p' && p) {
+            const t = tidy(p.b);
+            if (t) out.push({ s: p.s, e: p.e, t });
+            p = null;
+          }
+          continue;
+        }
+        const a = attrs(m[4] || '');
+        if (name === 'br') {
+          add('\n');
+          continue;
+        }
+        if (name === 'image' || a.backgroundImage) image = true;
+        const up = stack.length ? stack[stack.length - 1] : { s: 0, e: Infinity };
+        const s = a.begin ? up.s + time(a.begin) : up.s;
+        const e = a.end ? up.s + time(a.end) : a.dur ? s + time(a.dur) : up.e;
+        if (name === 'p') p = { s: a.begin ? s : NaN, e: a.begin ? e : NaN, b: '' };
+        else if (name === 'span' && p && a.begin) {
+          // 時刻が中の span だけに付いている形
+          if (!(p.s <= s)) p.s = s;
+          if (!(p.e >= e)) p.e = e;
+        }
+        if (!m[5]) stack.push({ name, s, e, skip: name === 'rt' || isRuby(a.ruby) || (a.style || '').split(/\s+/).some((x) => rubyStyle.has(x)) });
+      }
+    }
+    const cues = finish(out);
+    if (!cues.length && image) cues.image = true; // 字が画像でしか入っていない字幕
+    return cues;
+  }
+
+  /* ---------- YouTube(json3) ---------- */
+
+  // 単語ごとの時刻つき(自動生成の字幕)なら words、ふつうの字幕なら cues
+  function parseJson3(j) {
+    const ev = ((j && j.events) || []).filter((e) => e.segs && e.segs.length);
+    const auto = ev.some((e) => e.segs.some((g) => g.tOffsetMs > 0));
+    if (auto) {
+      const words = [];
+      for (const e of ev) {
+        for (const g of e.segs) {
+          const t = (g.utf8 || '').replace(/\s+/g, ' ');
+          if (t.trim()) words.push({ s: (e.tStartMs + (g.tOffsetMs || 0)) / 1000, t: t.trim(), sp: /^\s/.test(g.utf8) || !g.tOffsetMs, e: (e.tStartMs + (e.dDurationMs || 4000)) / 1000 });
+        }
+      }
+      return { words: words.sort((a, b) => a.s - b.s) };
+    }
+    const cues = finish(ev.map((e) => ({ s: e.tStartMs / 1000, e: (e.tStartMs + (e.dDurationMs || 2000)) / 1000, t: tidy(e.segs.map((g) => g.utf8 || '').join('')) })));
+    return { cues };
+  }
+
+  // つぎの1枚が始まっても前の1枚が残る形(流れる字幕の翻訳など)を、重ならないように切る
+  function cut(cues) {
+    return cues.map((c, i) => {
+      const n = cues[i + 1];
+      return n && n.s < c.e && n.s > c.s ? { ...c, e: n.s } : c;
+    });
+  }
+
+  const CJK = /^(ja|zh|yue)/;
+  const END = /[.?!…。？！♪]["'”’)\]」』）]*$/;
+  const ABBR = /^(?:mr|mrs|ms|dr|st|vs|etc|jr|sr|prof|gen|sgt|lt|[a-z])\.$/i;
+  // この語の前で切ると読みやすい
+  const JOINT = /^(?:and|but|so|because|that|which|who|when|where|while|if|or|then|to|in|on|at|for|with|from|about|as|than|of)$/i;
+
+  // 単語の並びを、読みやすい長さの1枚ずつにまとめる
+  function wordsToCues(words, lang) {
+    const cjk = CJK.test(lang || '');
+    const max = cjk ? 28 : /^ko/.test(lang || '') ? 44 : 80;
+    const hold = (w) => 0.28 + Math.min(1, w.t.length * (cjk ? 0.16 : 0.055));
+    const text = (ws) => ws.map((w, i) => (i && w.sp && !cjk ? ' ' : '') + w.t).join('');
+    const out = [];
+    let cur = [];
+    const push = (ws, next) => {
+      if (!ws.length) return;
+      const last = ws[ws.length - 1];
+      const e = Math.min(last.s + hold(last) + 0.4, next ? next.s : Infinity);
+      out.push({ s: ws[0].s, e: Math.max(e, ws[0].s + 0.3), t: text(ws), w: ws.map((w) => ({ s: w.s, t: w.t })) });
+    };
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      const n = words[i + 1];
+      // [Music] や [拍手] は、それだけの1枚にする
+      if (/^[[(（［].*[\])）］]$/.test(w.t)) {
+        push(cur, w);
+        cur = [];
+        out.push({ s: w.s, e: Math.min(w.s + 2, n ? Math.max(n.s, w.s + 0.3) : w.s + 2), t: w.t, sfx: true });
+        continue;
+      }
+      cur.push(w);
+      const gap = n ? n.s - (w.s + hold(w)) : Infinity;
+      if ((END.test(w.t) && !ABBR.test(w.t)) || gap > 0.75) {
+        push(cur, n);
+        cur = [];
+      } else if (text(cur).length > max && cur.length > 3) {
+        // 長くなりすぎたら、いちばん切れ目らしい所で2つに分ける
+        let best = cur.length - 1;
+        let score = -Infinity;
+        for (let k = Math.ceil(cur.length * 0.4); k < cur.length; k++) {
+          const g = cur[k].s - (cur[k - 1].s + hold(cur[k - 1]));
+          const sc = Math.max(0, g) * 4 + (/[,、;:]$/.test(cur[k - 1].t) ? 1.6 : 0) + (JOINT.test(cur[k].t) ? 1 : 0) - Math.abs(k / cur.length - 0.62) * 1.6;
+          if (sc > score) {
+            score = sc;
+            best = k;
+          }
+        }
+        push(cur.slice(0, best), cur[best]);
+        cur = cur.slice(best);
+      }
+    }
+    push(cur, null);
+    return out;
+  }
+
+  /* ---------- 読みやすくする ---------- */
+
+  const DASH = /^[-–—−－‐‑ー]\s*(?=\S)/;
+
+  // 元の改行をほどいて1行にする(2人の会話は行のまま残す)。日本語は句読点が無いことが多いので、つなぎ目に空きを入れる
+  function flow(t, lang) {
+    const ls = t.split('\n');
+    if (ls.length < 2) return t;
+    if (ls.some((l) => DASH.test(l))) {
+      const out = [];
+      for (const l of ls) {
+        if (DASH.test(l) || !out.length) out.push(l);
+        else out[out.length - 1] += (CJK.test(lang || '') ? '' : ' ') + l;
+      }
+      return out.join('\n');
+    }
+    if (!CJK.test(lang || '')) return ls.join(' ');
+    return ls.reduce((a, l) => a + (/[、。，．！？!?…「『（(]$/.test(a) || /^[、。）」』)]/.test(l) ? '' : '　') + l);
+  }
+
+  // 耳の不自由な人向けの説明([door opens]・(笑い声)・JOHN: など)を外す。セリフが残らなければ空
+  function noSfx(t, lang) {
+    const cjk = CJK.test(lang || '');
+    const ls = t.split('\n').map((l) => {
+      let x = l.replace(/\[[^\]]*\]/g, '').replace(/［[^］]*］/g, '');
+      x = x.replace(cjk ? /[（(][^）)]*[）)]/g : /\([^)]*\)/g, '');
+      if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:\s*/, '$1');
+      x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
+      return /^[-–—−－‐♪♫#\s:.…]*$/.test(x) ? '' : x;
+    });
+    return ls.filter(Boolean).join('\n');
+  }
+
+  /* ---------- 2言語を組にする ---------- */
+
+  // それぞれの1枚について、相手の言語のどの1枚(複数もあり)が同じセリフかを決める
+  function pair(A, B) {
+    const ab = A.map(() => []);
+    const ba = B.map(() => []);
+    const all = [];
+    let j0 = 0;
+    for (let i = 0; i < A.length; i++) {
+      const a = A[i];
+      while (j0 < B.length && B[j0].e < a.s - 30) j0++;
+      for (let j = j0; j < B.length && B[j].s < a.e; j++) {
+        const b = B[j];
+        const ov = Math.min(a.e, b.e) - Math.max(a.s, b.s);
+        if (ov > 0) all.push({ i, j, ov, ra: ov / (a.e - a.s), rb: ov / (b.e - b.s) });
+      }
+    }
+    const bestA = new Map();
+    const bestB = new Map();
+    for (const x of all) {
+      if (!(bestA.get(x.i)?.ov >= x.ov)) bestA.set(x.i, x);
+      if (!(bestB.get(x.j)?.ov >= x.ov)) bestB.set(x.j, x);
+    }
+    for (const x of all) {
+      // かすっているだけの隣の1枚は、組にしない
+      const top = bestA.get(x.i) === x || bestB.get(x.j) === x;
+      if (x.ra >= 0.6 || x.rb >= 0.6 || (top && (x.ov >= 0.35 || x.ra >= 0.4 || x.rb >= 0.4))) {
+        ab[x.i].push(x.j);
+        ba[x.j].push(x.i);
+      }
+    }
+    // 重なりが無くても、すぐ隣(0.8秒以内)に相手のいない1枚があれば組にする
+    for (let i = 0; i < A.length; i++) {
+      if (ab[i].length) continue;
+      let hit = -1;
+      let near = 0.8;
+      for (let j = lower(B, A[i].s - 6); j < B.length && B[j].s < A[i].e + near; j++) {
+        if (ba[j].length) continue;
+        const d = Math.max(B[j].s - A[i].e, A[i].s - B[j].e, 0);
+        if (d < near) {
+          near = d;
+          hit = j;
+        }
+      }
+      if (hit >= 0) {
+        ab[i].push(hit);
+        ba[hit].push(i);
+      }
+    }
+    return { ab, ba };
+  }
+
+  // 始まりが t 以上の、最初の番号
+  function lower(cues, t) {
+    let lo = 0;
+    let hi = cues.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (cues[m].s < t) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
+
+  // t に出ている1枚の番号(重なっていれば全部)
+  function at(cues, t) {
+    const out = [];
+    for (let i = lower(cues, t + 1e-6) - 1, k = 0; i >= 0 && k < 6; i--, k++) if (cues[i].e > t) out.unshift(i);
+    return out;
+  }
+
+  // いま出すもの。片方が少し早く消えたり遅れて出たりしても、同じセリフのあいだは2つとも出しておく
+  function show(A, B, link, t) {
+    let a = at(A, t);
+    let b = at(B, t);
+    if (a.length && !b.length) {
+      const c = [...new Set(a.flatMap((i) => link.ab[i]))];
+      b = c.length > 1 ? [c.reduce((p, q) => (Math.abs(mid(B[q]) - t) < Math.abs(mid(B[p]) - t) ? q : p))] : c;
+    } else if (b.length && !a.length) {
+      const c = [...new Set(b.flatMap((j) => link.ba[j]))];
+      a = c.length > 1 ? [c.reduce((p, q) => (Math.abs(mid(A[q]) - t) < Math.abs(mid(A[p]) - t) ? q : p))] : c;
+    } else if (a.length === 1 && b.length === 1 && link.ab[a[0]].length && !link.ab[a[0]].includes(b[0])) {
+      // 次のセリフの日本語がひと足先に出ている(英語はまだ前のセリフ)ときは、英語に合わせる
+      const c = link.ab[a[0]];
+      if (A[a[0]].e - t < 0.7 || t - A[a[0]].s < 0.7) b = [c[c.length - 1]];
+    }
+    return { a, b };
+  }
+  const mid = (c) => (c.s + c.e) / 2;
+
+  /* ---------- くり返しの単位 ---------- */
+
+  // 何枚かに分かれた1つの文を、まとめて1つにする
+  function units(cues, lang) {
+    const out = [];
+    let u = null;
+    const cjk = CJK.test(lang || '');
+    cues.forEach((c, i) => {
+      const n = cues[i + 1];
+      if (!u) u = { i, j: i, s: c.s, e: c.e };
+      else {
+        u.j = i;
+        u.e = Math.max(u.e, c.e);
+      }
+      const last = c.t.split(/\s+/).pop() || '';
+      const done = cjk || c.sfx || (END.test(c.t) && !ABBR.test(last)) || DASH.test(c.t);
+      const far = !n || n.s - c.e > 0.8 || n.e - u.s > 11 || DASH.test(n.t);
+      if (done || far) {
+        out.push(u);
+        u = null;
+      }
+    });
+    return out;
+  }
+
+  // 「もう一度」で戻る先。文の頭を過ぎてすぐ(1秒以内)に押したら、ひとつ前の文へ
+  function backTo(us, t, again) {
+    let k = -1;
+    for (let i = 0; i < us.length && us[i].s <= t + 0.05; i++) k = i;
+    if (k < 0) return null;
+    if (again && t - us[k].s < 1 && k > 0) k--;
+    return us[k];
+  }
+  const nextOf = (us, t) => us.find((u) => u.s > t + 0.15) || null;
+
+  /* ---------- 単語 ---------- */
+
+  const WORD = /[A-Za-z\u00c0-\u024f]+(?:['’][A-Za-z\u00c0-\u024f]+)*(?:-[A-Za-z\u00c0-\u024f]+)*['’]?/g;
+
+  // 文を「押せる単語」と「それ以外」に分ける
+  function tokens(t, lang) {
+    const out = [];
+    const put = (s, w) => {
+      if (s) out.push(w ? { t: s, w: true } : { t: s });
+    };
+    if (/^(ko|ja|zh|yue|th)/.test(lang || '') && typeof Intl !== 'undefined' && Intl.Segmenter) {
+      if (/^ko/.test(lang)) {
+        for (const m of t.matchAll(/([\p{L}\p{N}]+)|([^\p{L}\p{N}]+)/gu)) put(m[0], !!m[1]);
+        return out;
+      }
+      for (const g of new Intl.Segmenter(lang, { granularity: 'word' }).segment(t)) put(g.segment, g.isWordLike);
+      return out;
+    }
+    let i = 0;
+    for (const m of t.matchAll(WORD)) {
+      put(t.slice(i, m.index));
+      // 「Walkin'」の ' は残し、引用符の終わりの ' は外す
+      const w = /['’]$/.test(m[0]) && !/in['’]$/i.test(m[0]) ? m[0].slice(0, -1) : m[0];
+      put(w, true);
+      i = m.index + w.length;
+    }
+    put(t.slice(i));
+    return out;
+  }
+
+  // 形の変わる動詞・名詞・形容詞(辞書の見出しへ戻すため)
+  const IRR = 'am:be is:be are:be was:be were:be been:be being:be has:have had:have having:have does:do did:do done:do goes:go went:go gone:go said:say says:say made:make knew:know known:know got:get gotten:get took:take taken:take came:come saw:see seen:see thought:think gave:give given:give told:tell felt:feel left:leave kept:keep let:let began:begin begun:begin showed:show shown:show heard:hear ran:run brought:bring wrote:write written:write sat:sit stood:stand lost:lose paid:pay met:meet led:lead understood:understand spoke:speak spoken:speak read:read spent:spend grew:grow grown:grow won:win bought:buy sent:send built:build fell:fall fallen:fall cut:cut sold:sell drove:drive driven:drive broke:break broken:break held:hold chose:choose chosen:choose ate:eat eaten:eat wore:wear worn:wear threw:throw thrown:throw caught:catch taught:teach slept:sleep drew:draw drawn:draw flew:fly flown:fly hid:hide hidden:hide sang:sing sung:sing drank:drink drunk:drink swam:swim swum:swim rang:ring rung:ring sank:sink sunk:sink stole:steal stolen:steal woke:wake woken:wake shook:shake shaken:shake forgot:forget forgotten:forget forgave:forgive forgiven:forgive bit:bite bitten:bite beat:beat beaten:beat became:become blew:blow blown:blow bent:bend bled:bleed bred:breed burnt:burn dealt:deal dug:dig dreamt:dream fed:feed fought:fight found:find fled:flee froze:freeze frozen:freeze hung:hang hit:hit hurt:hurt laid:lay lain:lie lay:lie lent:lend lit:light meant:mean rode:ride ridden:ride rose:rise risen:rise sought:seek shot:shoot shut:shut shrank:shrink shrunk:shrink slid:slide spun:spin split:split spread:spread sprang:spring stuck:stick stung:sting struck:strike swore:swear sworn:swear swept:sweep swung:swing tore:tear torn:tear wept:weep wound:wind withdrew:withdraw withdrawn:withdraw undid:undo undone:undo overcame:overcome mistook:mistake mistaken:mistake proven:prove lied:lie lying:lie dying:die tying:tie better:good best:good worse:bad worst:bad more:many most:many less:little least:little further:far farther:far men:man women:woman children:child people:person feet:foot teeth:tooth mice:mouse geese:goose lives:life wives:wife knives:knife wolves:wolf leaves:leaf thieves:thief shelves:shelf selves:self halves:half'
+    .split(' ')
+    .reduce((m, x) => {
+      const [a, b] = x.split(':');
+      (m[a] = m[a] || []).push(b);
+      return m;
+    }, {});
+  const GLUE = { "gonna": 'going to', "wanna": 'want to', "gotta": 'got to', "kinda": 'kind of', "sorta": 'sort of', "lemme": 'let me', "gimme": 'give me', "dunno": "don't know", "ain't": 'is not', "y'all": 'you all', "c'mon": 'come on', "'cause": 'because', "outta": 'out of', "whatcha": 'what are you', "coulda": 'could have', "shoulda": 'should have', "woulda": 'would have', "hafta": 'have to', "gotcha": 'got you', "ma'am": "ma'am", "o'clock": "o'clock", "can't": 'cannot', "won't": 'will not', "shan't": 'shall not', "let's": 'let us' };
+
+  // 辞書で引くときの候補(前にあるものほど、もとの形に近い)
+  function lemmas(word) {
+    const raw = word.toLowerCase().replace(/’/g, "'");
+    const w = raw.replace(/^'+|'+$/g, '');
+    const out = [w];
+    const add = (...x) => x.forEach((y) => y && y.length > 1 && !out.includes(y) && out.push(y));
+    const glue = GLUE[raw] || GLUE[w];
+    if (glue) add(glue, ...glue.split(' '));
+    let b = w;
+    const m = /^(.+?)(n't|'s|'re|'ve|'ll|'d|'m)$/.exec(w);
+    if (m) {
+      b = m[1];
+      add(b);
+    }
+    if (/in$/.test(b) && /in['’]$/i.test(word)) {
+      b += 'g';
+      add(b);
+    }
+    (IRR[b] || []).forEach((x) => add(x));
+    const e = (re, ...to) => {
+      if (re.test(b)) add(...to.map((r) => b.replace(re, r)));
+    };
+    e(/ies$/, 'y', 'ie');
+    e(/ves$/, 'f', 'fe', 've');
+    e(/(s|x|z|ch|sh|o)es$/, '$1');
+    if (/[^s]s$/.test(b)) add(b.slice(0, -1));
+    e(/ied$/, 'y', 'ie');
+    e(/([bdfgklmnprtvz])\1ed$/, '$1', '$1$1');
+    e(/ed$/, '', 'e');
+    e(/([bdfgklmnprtvz])\1ing$/, '$1', '$1$1');
+    e(/ying$/, 'ie', 'y');
+    e(/ing$/, '', 'e');
+    e(/([bdfgklmnprtvz])\1e(r|st)$/, '$1');
+    e(/ie(r|st)$/, 'y');
+    e(/e(r|st)$/, '', 'e');
+    e(/ily$/, 'y');
+    e(/ably$/, 'able');
+    e(/ibly$/, 'ible');
+    e(/ically$/, 'ic', 'ical');
+    e(/ly$/, '', 'le');
+    e(/ness$/, '');
+    if (b.includes('-')) add(b.replace(/-/g, ''), b.replace(/-/g, ' '), ...b.split('-'));
+    return out;
+  }
+
+  /* ---------- どの字幕を出すか ---------- */
+
+  const lang0 = (l) => (l || '').toLowerCase().split(/[-_]/)[0];
+  // ある言葉の字幕を、よい順に並べる(手作り → 自動、ふつう → 音の説明つき)
+  function rank(list, lang, want) {
+    const w = (want || '').toLowerCase();
+    const sc = (t) => (t.auto ? 0 : 8) + (t.cc ? 0 : 4) + (w && t.lang.toLowerCase() === w ? 2 : 0) + (/^(en|en-us|ja|ja-jp|ko|ko-kr)$/i.test(t.lang) ? 1 : 0);
+    return list
+      .filter((t) => lang0(t.lang) === lang)
+      .map((t, i) => ({ t, i, s: sc(t) }))
+      .sort((x, y) => y.s - x.s || x.i - y.i)
+      .map((x) => x.t);
+  }
+  // 上の段(学ぶ言葉)と下の段(日本語)の候補。前のものほどよく、取れなければ次をためす。
+  // orig=作品のもとの言葉、mine=本人が前に選んだもの({a:{id,lang}, b:{id,lang}|0})
+  function choose(list, orig, mine) {
+    const m = mine || {};
+    const by = (v) => (v ? [...list.filter((t) => t.id === v.id && lang0(t.lang) === lang0(v.lang)), ...rank(list, lang0(v.lang), v.lang)] : []);
+    const o = lang0(orig);
+    const uniq = (xs) => [...new Set(xs)];
+    const a = uniq([...by(m.a), ...(o && o !== 'ja' ? rank(list, o, orig) : []), ...rank(list, 'en', ''), ...(o ? [] : list.filter((t) => lang0(t.lang) !== 'ja'))]);
+    const top = a.length ? lang0(a[0].lang) : '';
+    const b = m.b === 0 ? [] : uniq([...by(m.b), ...rank(list, 'ja', '')]).filter((t) => lang0(t.lang) !== top || (m.b && t.id === m.b.id));
+    // 上の段の言葉がそろわないときに、ほかの言葉へずれないよう、同じ言葉の中だけで次をためす
+    return { a: a.filter((t) => lang0(t.lang) === top), b };
+  }
+
+  root.FutaCore = { rank, choose, unent, tidy, parseVtt, parseTtml, parseJson3, wordsToCues, cut, flow, noSfx, pair, at, show, lower, units, backTo, nextOf, tokens, lemmas };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* ui.js */
+// 見る画面。動画の上に、字幕2段と親指で押すボタンを重ねる。
+// サービスごとの違いは「つなぎ役(ad)」に任せ、この画面はどのサービスでも同じ動きにする。
+//
+// つなぎ役 ad: { time(), duration(), playing(), play(), pause(), seek(秒), rate(速さ), ad(), title(), extra(), shift(秒)=字幕の時刻の直し }
+// ad() は、広告中なら 'ad'、サイトが何か聞いているなら 'ask'、見終わりの画面なら 'end'、ふだんは空
+// まわり env : { prefs(), savePrefs(p), dict(語,言語), explain(中身), save(中身), unsave(id), native(名前,中身), leave(), pick(段,字幕), audio(番号) }
+//
+// YouTube などは innerHTML を使わせない(Trusted Types)ので、部品は1つずつ作る。
+(function (root) {
+  'use strict';
+  const C = root.FutaCore;
+
+  /* ---------- 部品 ---------- */
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const SHAPE = {
+    back: ['M14.5 5 7.5 12l7 7'],
+    again: ['M4.6 12.4a7.4 7.4 0 1 0 2.3-5.6', 'M4.4 3.9v4.3h4.3'],
+    play: ['*M8.2 5.3v13.4c0 .7.8 1.1 1.3.7l10-6.7a.9.9 0 0 0 0-1.4l-10-6.7c-.5-.4-1.3 0-1.3.7z'],
+    pause: ['*M7.2 5h3.3v14H7.2zM13.5 5h3.3v14h-3.3z'],
+    prev: ['M17.5 6.2 10 12l7.5 5.8z', 'M6.7 6v12'],
+    next: ['M6.5 6.2 14 12l-7.5 5.8z', 'M17.3 6v12'],
+    gear: ['M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9', 'M15.2 5.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6zM8.7 14.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z'],
+    list: ['M4 6.5h16M4 12h16M4 17.5h9'],
+    star: ['M12 4l2.4 5 5.4.8-3.9 3.8.9 5.4-4.8-2.6-4.8 2.6.9-5.4-3.9-3.8 5.4-.8z'],
+    sound: ['M4 9.7v4.6h3.2L11.5 18V6L7.2 9.7z', 'M14.8 9.4a3.7 3.7 0 0 1 0 5.2M17.3 7a7.2 7.2 0 0 1 0 10'],
+    close: ['M6.5 6.5l11 11M17.5 6.5l-11 11'],
+    loop: ['M6.5 8.5h9a3 3 0 0 1 3 3v.5M17.5 15.5h-9a3 3 0 0 1-3-3V12', 'M9 5.8 6.2 8.5 9 11.2M15 12.8l2.8 2.7L15 18.2'],
+    book: ['M12 6.6C10.4 5.4 8 5 4.6 5v12.6c3.4 0 5.8.4 7.4 1.6 1.6-1.2 4-1.6 7.4-1.6V5C16 5 13.6 5.4 12 6.6z', 'M12 6.6v12.6'],
+    skip: ['M5.5 6.2 13 12l-7.5 5.8zM13 6.2 20.5 12 13 17.8z'],
+  };
+  function icon(name, size) {
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.style.width = s.style.height = 'calc(' + (size || 24) + 'px*var(--z,1))';
+    s.setAttribute('aria-hidden', 'true');
+    for (const d of SHAPE[name]) {
+      const p = document.createElementNS(NS, 'path');
+      const fill = d[0] === '*';
+      p.setAttribute('d', fill ? d.slice(1) : d);
+      p.setAttribute('class', fill ? 'f' : 'l');
+      s.appendChild(p);
+    }
+    return s;
+  }
+  function el(tag, cls, ...kids) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+    return e;
+  }
+  function button(cls, label, on, ...kids) {
+    const b = el('button', cls, ...kids);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      on(e, b);
+    });
+    return b;
+  }
+
+  const SHORT = { en: '英', ja: '日', ko: '韓', zh: '中', fr: '仏', es: '西', de: '独', it: '伊', pt: '葡', ru: '露', th: 'タイ', hi: '印' };
+  const LONG = { en: '英語', ja: '日本語', ko: '韓国語', zh: '中国語', fr: 'フランス語', es: 'スペイン語', de: 'ドイツ語', it: 'イタリア語', pt: 'ポルトガル語', ru: 'ロシア語', th: 'タイ語', hi: 'ヒンディー語' };
+  const base = (l) => (l || '').toLowerCase().split(/[-_]/)[0];
+  const short = (l) => SHORT[base(l)] || base(l).toUpperCase() || '？';
+  let intl = null;
+  const long = (l) => {
+    if (!l) return '';
+    if (LONG[base(l)]) return LONG[base(l)];
+    try {
+      intl = intl || new Intl.DisplayNames(['ja'], { type: 'language' });
+      return intl.of(base(l)) || l;
+    } catch (e) {
+      return l;
+    }
+  };
+  const hms = (s) => {
+    s = Math.max(0, Math.floor(s || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor(s / 60) % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+  };
+
+  /* ---------- 見た目 ---------- */
+
+  const CSS = `
+:host { all: initial; position: fixed; inset: 0; z-index: 2147483647; display: none; contain: strict;
+  --fs: min(5.7vh, 2.65vw); --k: 1; --accent: #ffc04d;
+  --l: max(14px, env(safe-area-inset-left), var(--sl, 0px)); --r: max(14px, env(safe-area-inset-right), var(--sr, 0px));
+  --t: max(10px, env(safe-area-inset-top), var(--st, 0px)); --b: max(12px, env(safe-area-inset-bottom), var(--sb, 0px));
+  font-family: -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', Meiryo, system-ui, sans-serif;
+  color: #fff; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+:host(.on) { display: block; }
+@media (orientation: portrait) { :host { --fs: min(4.9vw, 3vh); } }
+* { box-sizing: border-box; }
+button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { display: block; }
+svg .l { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+svg .f { fill: currentColor; }
+.touch { position: absolute; inset: 0; }
+
+/* 字幕 */
+.subs { position: absolute; left: calc(var(--l) + 8px); right: calc(var(--r) + 8px); bottom: calc(var(--b) + var(--lift, 0px)); display: flex; flex-direction: column; align-items: center; gap: .18em;
+  font-size: calc(var(--fs) * var(--k)); text-align: center; pointer-events: none; transition: bottom .22s ease; }
+.bars .subs { bottom: max(calc(var(--b) + 58px), calc(var(--b) + var(--lift, 0px))); }
+.line { max-width: min(100%, 34em); line-height: 1.34; font-weight: 700; text-wrap: balance; white-space: pre-line; pointer-events: auto; padding: .02em .3em; }
+.line.b { font-size: .84em; font-weight: 600; line-height: 1.38; max-width: min(100%, 38em); }
+.line:empty { display: none; }
+.edge .line { text-shadow: 0 0 .1em #000, 0 0 .16em #000, .055em .055em .03em #000, -.055em .055em .03em #000, .055em -.055em .03em #000, -.055em -.055em .03em #000, 0 .08em .2em rgba(0,0,0,.9); }
+.box .line > .in { background: rgba(0,0,0,.74); padding: .1em .42em .12em; border-radius: .18em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.w { border-radius: .2em; padding: .16em .02em; margin: -.16em -.02em; cursor: pointer; }
+.w.sel { background: var(--accent); color: #1a1408; text-shadow: none; }
+.hide { display: inline-flex; align-items: center; gap: .4em; font-size: .62em; font-weight: 600; padding: .32em .95em; border-radius: 9em; background: rgba(0,0,0,.46); color: rgba(255,255,255,.78); pointer-events: auto; min-height: 30px; }
+.hide::before { content: ''; width: .5em; height: .5em; border-radius: 50%; background: var(--accent); }
+.just { opacity: .78; }
+
+/* 親指のボタン(いつも出ている。さわっていない間はうすく) */
+.side { position: absolute; bottom: calc(var(--b) + 26%); display: flex; flex-direction: column; gap: 14px; opacity: .42; transition: opacity .25s; }
+.side.left { left: max(10px, calc(var(--l) - 42px)); }
+.side.right { right: max(10px, calc(var(--r) - 42px)); }
+.bars .side, .side:active, .wake .side { opacity: 1; }
+.round { width: 58px; height: 58px; border-radius: 50%; background: rgba(20,20,20,.58); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 9.5px; font-weight: 700; line-height: 1.1; }
+.round:active { background: rgba(255,255,255,.3); }
+.round.lit { background: var(--accent); color: #1a1408; opacity: 1; }
+.round b { font-size: 19px; font-weight: 800; }
+
+/* 上と下の帯 */
+.shade { position: absolute; left: 0; right: 0; height: 34%; pointer-events: none; opacity: 0; transition: opacity .22s; }
+.shade.t { top: 0; background: linear-gradient(rgba(0,0,0,.72), transparent); }
+.shade.d { bottom: 0; background: linear-gradient(transparent, rgba(0,0,0,.78)); }
+.bars .shade { opacity: 1; }
+.top, .bottom, .mid { position: absolute; left: var(--l); right: var(--r); display: flex; align-items: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.bars .top, .bars .bottom, .bars .mid { opacity: 1; }
+.bars .top button, .bars .bottom button, .bars .mid button, .bars .seek { pointer-events: auto; }
+.top { top: var(--t); gap: 6px; }
+.top .name { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+.top .name small { display: block; font-size: 11px; font-weight: 500; opacity: .8; overflow: hidden; text-overflow: ellipsis; }
+.ib { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; flex: none; }
+.ib:active { background: rgba(255,255,255,.2); }
+.ib.lit { color: var(--accent); }
+.ib.lit svg .l { fill: currentColor; }
+.seg { display: flex; flex: none; border-radius: 11px; background: rgba(40,40,40,.72); padding: 3px; }
+.seg button { font-size: 13px; font-weight: 700; padding: 0 12px; height: 34px; display: flex; align-items: center; border-radius: 8px; color: rgba(255,255,255,.82); }
+.seg button.on { background: #fff; color: #111; }
+.mid { top: 42%; transform: translateY(-50%); left: 0; right: 0; justify-content: center; gap: clamp(26px, 7vw, 74px); }
+.mid button { width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
+.mid .big { width: 72px; height: 72px; }
+.mid button:active { background: rgba(255,255,255,.26); }
+.bottom { bottom: var(--b); gap: 10px; height: 46px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.seek { position: relative; flex: 1; height: 44px; touch-action: none; }
+.seek i { position: absolute; top: 50%; left: 0; height: 4px; margin-top: -2px; border-radius: 2px; background: rgba(255,255,255,.32); width: 100%; }
+.seek i.done { width: calc(var(--p, 0) * 100%); background: var(--accent); }
+.seek u { position: absolute; top: 50%; left: calc(var(--p, 0) * 100%); width: 16px; height: 16px; margin: -8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.seek em { position: absolute; bottom: 38px; left: calc(var(--p, 0) * 100%); transform: translateX(-50%); font-style: normal; font-size: 14px; font-weight: 700; background: rgba(0,0,0,.8); border-radius: 8px; padding: 5px 9px; display: none; white-space: nowrap; }
+.seek.drag em { display: block; }
+.chip { height: 34px; padding: 0 12px; border-radius: 10px; background: rgba(40,40,40,.72); display: flex; align-items: center; font-size: 13px; font-weight: 700; flex: none; }
+.chip.lit { background: var(--accent); color: #1a1408; }
+
+/* 単語の意味 */
+.card { position: absolute; left: 50%; transform: translateX(-50%); top: var(--cardt, auto); bottom: var(--cardb, 40%); width: min(460px, calc(100% - var(--l) - var(--r) - 16px)); max-height: var(--cardh, 60%); overflow: auto; overscroll-behavior: contain; background: rgba(28,28,30,.97); border-radius: 16px; padding: 12px 14px 13px; box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
+.card.on { display: block; animation: up .16s ease; }
+@keyframes up { from { transform: translate(-50%, 10px); } }
+.card .hd { display: flex; align-items: center; gap: 2px; }
+.card .hd h3 { all: unset; flex: 1; min-width: 0; font-size: 20px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.card .hd h3 small { font-size: 12px; font-weight: 500; opacity: .66; margin-left: 8px; }
+.card p { margin: 3px 0 0; font-size: 15.5px; line-height: 1.5; font-weight: 600; }
+.card p.q { font-weight: 500; font-size: 13.5px; opacity: .78; }
+.card p.h { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.13); }
+.card p.h::before { content: 'この場面'; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1; height: 19px; padding: 4px 6px; margin-top: 2px; border-radius: 5px; background: var(--accent); color: #1a1408; }
+.card .wait { opacity: .55; font-weight: 500; font-size: 14px; }
+.card .tip { font-size: 11.5px; opacity: .55; margin-top: 7px; font-weight: 500; }
+
+/* 設定・字幕の一覧 */
+.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: rgba(24,24,26,.97); display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
+.panel.on { display: flex; animation: in .2s ease; }
+@keyframes in { from { transform: translateX(40px); } }
+.panel .ph { display: flex; align-items: center; font-size: 16px; font-weight: 800; flex: none; }
+.panel .ph span { flex: 1; }
+.panel .body { flex: 1; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(var(--b) + 14px); }
+.set { padding: 10px 0 12px; border-bottom: 1px solid rgba(255,255,255,.1); }
+.set:last-child { border: 0; }
+.set h4 { all: unset; display: block; font-size: 12px; font-weight: 700; opacity: .7; margin-bottom: 7px; }
+.set .opts { display: flex; flex-wrap: wrap; gap: 7px; }
+.set .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: rgba(255,255,255,.12); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
+.set .opts button.on { background: #fff; color: #111; font-weight: 700; }
+.set p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: .62; }
+.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.row div { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.row div + div { font-size: 13px; font-weight: 500; opacity: .72; margin-top: 2px; }
+.row.now { background: rgba(255,192,77,.2); }
+.row:active { background: rgba(255,255,255,.14); }
+
+/* 知らせ */
+.toast { position: absolute; top: calc(var(--t) + 50px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.78); border-radius: 12px; padding: 9px 16px; font-size: 14px; font-weight: 700; line-height: 1.45; max-width: 80%; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.toast.on { opacity: 1; }
+.extra { position: absolute; right: var(--r); top: calc(var(--t) + 58px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.pan .extra, .pan .side.right { display: none; }
+.extra button { height: 42px; padding: 0 16px 0 12px; border-radius: 12px; background: rgba(255,255,255,.92); color: #111; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 12px rgba(0,0,0,.4); }
+
+/* たて向き: 動画はまんなかに小さく出るので、字幕はそのすぐ下、意味のカードはさらに下 */
+@media (orientation: portrait) {
+  .mid { top: 50%; }
+  .subs, .bars .subs { top: calc(50% + 29vw); bottom: auto; }
+  .side { bottom: calc(var(--b) + 66px); }
+  .extra { top: auto; bottom: calc(var(--b) + 74px); }
+  .top { flex-wrap: wrap; row-gap: 2px; }
+  .top .name { flex: 1 1 140px; }
+  .top .seg { order: 9; margin: 0 auto; }
+  .panel { width: 100%; top: auto; height: 62%; border-radius: 18px 18px 0 0; padding-left: 18px; padding-right: 18px; }
+  @keyframes in { from { transform: translateY(40px); } }
+}
+
+/* 広告・サイト側の操作中は、こちらは引っ込んで何もさわらない */
+:host(.rest) { pointer-events: none; }
+:host(.rest) .touch, :host(.rest) .subs, :host(.rest) .side, :host(.rest) .shade, :host(.rest) .top, :host(.rest) .mid, :host(.rest) .bottom, :host(.rest) .card, :host(.rest) .panel, :host(.rest) .extra { display: none; }
+.note { position: absolute; top: var(--t); left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 600; background: rgba(0,0,0,.6); border-radius: 9em; padding: 6px 14px; display: none; pointer-events: none; white-space: nowrap; }
+:host(.rest) .note { display: block; }
+.note.tap { pointer-events: auto; font-size: 14px; font-weight: 700; padding: 11px 20px; background: rgba(255,255,255,.94); color: #111; box-shadow: 0 2px 14px rgba(0,0,0,.45); }
+`;
+
+  // ページ全体を縮めて表示するサイトでも、ボタンや字が小さくならないように、px で決めた大きさは --z 倍にする
+  const SHEET = CSS.replace(/(^|[\s(:,])(-?\d*\.?\d+)px/g, (m, a, n) => a + (+n ? 'calc(' + n + 'px*var(--z,1))' : '0px'));
+
+  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1 };
+  const SIZES = [
+    [0.86, '小'],
+    [1, '中'],
+    [1.18, '大'],
+    [1.36, '特大'],
+  ];
+  const RATES = [0.5, 0.7, 0.85, 1, 1.25, 1.5];
+  const SLOW = 0.7;
+
+  /* ---------- 本体 ---------- */
+
+  root.FutaUI = function (ad, env) {
+    const P = Object.assign({}, PREFS, env.prefs() || {});
+    const host = document.createElement('futa-ui');
+    const sh = host.attachShadow({ mode: 'open' });
+    try {
+      const css = new CSSStyleSheet();
+      css.replaceSync(SHEET);
+      sh.adoptedStyleSheets = [css];
+    } catch (e) {
+      const st = document.createElement('style');
+      st.textContent = SHEET;
+      sh.append(st);
+    }
+    // 下のサイトに指の動きが伝わって、サイト側のボタンが動かないようにする
+    for (const n of ['click', 'dblclick', 'mousedown', 'mouseup', 'mousemove', 'pointerdown', 'pointerup', 'pointermove', 'touchstart', 'touchmove', 'touchend', 'wheel', 'contextmenu', 'keydown', 'keyup']) host.addEventListener(n, (e) => e.stopPropagation(), { passive: true });
+
+    let A = []; // 上の段(学ぶ言葉)
+    let B = []; // 下の段(日本語)
+    let link = { ab: [], ba: [] };
+    let us = []; // くり返しの単位
+    let info = { a: null, b: null, list: [], audio: [] };
+    let on = false;
+    let rest = false;
+    let timer = 0;
+
+    /* 骨組み */
+    const wrap = el('div', 'wrap');
+    const touch = el('div', 'touch');
+    const la = el('div', 'line a');
+    const lb = el('div', 'line b');
+    const hid = button('hide', '日本語を見る', () => peek());
+    const subs = el('div', 'subs', la, lb, hid);
+    const bAgain = button('round again', 'もう一度', () => (held ? (held = false) : again()), icon('again', 26), el('span', '', 'もう一度'));
+    const bPeek = button('round peek', '日本語を見る', () => peek(), el('b', '', '日'), el('span', '', '見る'));
+    const left = el('div', 'side left', bAgain);
+    const right = el('div', 'side right', bPeek);
+    const name = el('div', 'name');
+    const seg = el('div', 'seg');
+    const bStar = button('ib', 'この文を保存', () => saveLine(), icon('star'));
+    const top = el('div', 'top', button('ib', '戻る', () => env.leave(), icon('back', 28)), name, seg, bStar, button('ib', '字幕の一覧', () => openList(), icon('list')), button('ib', '設定', () => openSet(), icon('gear')));
+    const bPlay = button('big', '再生・一時停止', () => toggle(), icon('play', 40));
+    const midb = el('div', 'mid', button('', '1つ前の文', () => step(-1), icon('prev', 30)), bPlay, button('', '次の文', () => step(1), icon('next', 30)));
+    const tNow = el('span', '', '0:00');
+    const tAll = el('span', '', '0:00');
+    const bub = el('em');
+    const seek = el('div', 'seek', el('i'), el('i', 'done'), el('u'), bub);
+    const bRate = button('chip', '速さ', () => cycleRate(), '1.0×');
+    const bottom = el('div', 'bottom', tNow, seek, tAll, bRate);
+    const card = el('div', 'card');
+    const panel = el('div', 'panel');
+    const toastEl = el('div', 'toast');
+    const extra = el('div', 'extra');
+    const note = button('note', '字幕の画面に戻る', () => restBy === 'hand' && setRest(false, true), '');
+    wrap.append(touch, el('div', 'shade t'), el('div', 'shade d'), subs, left, right, midb, top, bottom, extra, card, panel, toastEl, note);
+    sh.append(wrap);
+
+    /* ----- 知らせ ----- */
+    let toastT = 0;
+    function toast(s, ms) {
+      toastEl.textContent = s;
+      toastEl.classList.add('on');
+      clearTimeout(toastT);
+      toastT = setTimeout(() => toastEl.classList.remove('on'), ms || 1300);
+    }
+    const buzz = () => env.native && env.native('buzz');
+
+    /* ----- 帯の出し入れ ----- */
+    let barT = 0;
+    function bars(show, keep) {
+      wrap.classList.toggle('bars', show);
+      clearTimeout(barT);
+      if (show && !keep) barT = setTimeout(() => ad.playing() && !panel.classList.contains('on') && bars(false), 3200);
+      if (show) paintBar();
+    }
+    const barsOn = () => wrap.classList.contains('bars');
+    let wakeT = 0;
+    function wake() {
+      wrap.classList.add('wake');
+      clearTimeout(wakeT);
+      wakeT = setTimeout(() => wrap.classList.remove('wake'), 1600);
+    }
+
+    /* ----- 動画を動かす ----- */
+    let rate = P.rate;
+    let loop = null; // { u, slow, ever, at }
+    function setRate(r, temp) {
+      rate = r;
+      ad.rate(r);
+      if (!temp) {
+        P.rate = r;
+        keep();
+      }
+      paintRate();
+    }
+    function paintRate() {
+      bRate.textContent = (Number.isInteger(rate) ? rate.toFixed(1) : String(rate)) + '×';
+      bRate.classList.toggle('lit', rate !== 1);
+    }
+    function cycleRate() {
+      // 押すたびに 1 → 0.85 → 0.7 → 0.5 → 1.25 → 1.5 → 1(ゆっくりを先に)
+      const order = [1, 0.85, 0.7, 0.5, 1.25, 1.5];
+      setRate(order[(order.indexOf(rate) + 1) % order.length] || 1);
+      bars(true);
+    }
+    function toggle() {
+      closeWord(false);
+      if (ad.playing()) {
+        ad.pause();
+        bars(true, true);
+      } else {
+        ad.play();
+        bars(true);
+      }
+      paintPlay();
+    }
+    let playShown = null;
+    function paintPlay() {
+      const p = ad.playing();
+      if (p === playShown) return;
+      playShown = p;
+      bPlay.replaceChildren(icon(p ? 'pause' : 'play', 40));
+      if (barsOn()) bars(true, !p);
+    }
+    function endLoop() {
+      if (!loop) return;
+      const was = loop;
+      loop = null;
+      if (was.slow) setRate(P.rate, true);
+      bAgain.classList.remove('lit');
+      bAgain.lastChild.textContent = 'もう一度';
+    }
+
+    // もう一度: 1回押すと今の文の頭から。聞いている途中でもう1回押すと、その文だけゆっくり。続けて素早く押すと1つ前の文へ
+    function again() {
+      buzz();
+      wake();
+      closeWord(false);
+      if (!us.length) {
+        ad.seek(Math.max(0, ad.time() - 5));
+        ad.play();
+        return toast('5秒戻る');
+      }
+      const t = ad.time();
+      const now = performance.now();
+      let u;
+      let slow = false;
+      if (loop && loop.ever) {
+        endLoop();
+        return toast('くり返しをやめました');
+      }
+      if (loop && now - loop.at < 900) {
+        const k = us.indexOf(loop.u);
+        u = us[Math.max(0, k - 1)];
+        slow = false;
+        toast('1つ前の文');
+      } else if (loop) {
+        u = loop.u;
+        slow = true;
+        toast('ゆっくり');
+      } else u = C.backTo(us, t, false) || us[0];
+      play(u, slow, false);
+    }
+    function play(u, slow, ever) {
+      if (loop && loop.slow && !slow) setRate(P.rate, true);
+      loop = { u, slow, ever, at: performance.now() };
+      if (slow) setRate(Math.min(SLOW, P.rate), true);
+      bAgain.classList.toggle('lit', slow || ever);
+      bAgain.lastChild.textContent = ever ? 'くり返し中' : slow ? 'ゆっくり' : 'もう一度';
+      ad.seek(Math.max(0, u.s - 0.12));
+      ad.play();
+      shown = '';
+    }
+    // 長く押すと、やめるまで同じ文をくり返す(まねして言う練習用)
+    let holdT = 0;
+    let held = false;
+    bAgain.addEventListener('pointerdown', () => {
+      held = false;
+      clearTimeout(holdT);
+      holdT = setTimeout(() => {
+        const u = us.length ? (loop ? loop.u : C.backTo(us, ad.time(), false)) : null;
+        if (!u) return;
+        held = true;
+        buzz();
+        play(u, false, true);
+        toast('この文をくり返します(押すとやめる)', 1800);
+      }, 520);
+    });
+    for (const n of ['pointerup', 'pointercancel', 'pointerleave']) bAgain.addEventListener(n, () => clearTimeout(holdT));
+
+    function step(d) {
+      endLoop();
+      closeWord(false);
+      const t = ad.time();
+      if (!us.length) return ad.seek(Math.max(0, t + d * 5));
+      const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, t);
+      if (u) ad.seek(Math.max(0, u.s - 0.1));
+      shown = '';
+      if (barsOn()) bars(true, !ad.playing());
+    }
+
+    /* ----- 画面をさわる ----- */
+    let last = { t: 0, x: 0 };
+    let single = 0;
+    touch.addEventListener('click', (e) => {
+      if (panel.classList.contains('on')) return closePanel();
+      if (card.classList.contains('on')) return closeWord(true);
+      const now = performance.now();
+      const x = e.clientX / window.innerWidth;
+      if (now - last.t < 320 && Math.abs(e.clientX - last.x) < 70) {
+        clearTimeout(single);
+        last = { t: now, x: e.clientX };
+        if (x < 0.38) {
+          step(-1);
+          toast('1つ前の文', 700);
+        } else if (x > 0.62) {
+          step(1);
+          toast('次の文', 700);
+        } else toggle();
+        return;
+      }
+      last = { t: now, x: e.clientX };
+      clearTimeout(single);
+      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 250);
+    });
+
+    /* ----- 位置の棒 ----- */
+    let drag = null;
+    const ratio = (e) => {
+      const r = seek.getBoundingClientRect();
+      return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    };
+    seek.addEventListener('pointerdown', (e) => {
+      drag = ratio(e);
+      seek.setPointerCapture && seek.setPointerCapture(e.pointerId);
+      seek.classList.add('drag');
+      clearTimeout(barT);
+      paintBar();
+    });
+    seek.addEventListener('pointermove', (e) => {
+      if (drag == null) return;
+      drag = ratio(e);
+      paintBar();
+    });
+    const drop = (ok) => {
+      if (drag == null) return;
+      const d = drag;
+      drag = null;
+      seek.classList.remove('drag');
+      if (ok) {
+        endLoop();
+        ad.seek(d * ad.duration());
+        shown = '';
+      }
+      bars(true, !ad.playing());
+    };
+    seek.addEventListener('pointerup', () => drop(true));
+    seek.addEventListener('pointercancel', () => drop(false));
+    function paintBar() {
+      const d = ad.duration() || 0;
+      const t = drag != null ? drag * d : ad.time();
+      seek.style.setProperty('--p', d ? Math.min(1, t / d) : 0);
+      tNow.textContent = hms(t);
+      tAll.textContent = hms(d);
+      if (drag != null) bub.textContent = hms(t);
+      paintPlay();
+    }
+
+    /* ----- 字幕を出す ----- */
+    let shown = '';
+    let cur = { a: [], b: [] };
+    let peeked = -1; // 日本語を開いてある、上の段の番号
+    let hold = null; // 消えた直前の文を、少しのあいだ出し直す { a, b, until }
+    function tick() {
+      if (!on) return;
+      const why = ad.ad && ad.ad();
+      if (why && restBy !== 'hand') {
+        if (!rest || restBy !== WHY(why)) setRest(true, false, WHY(why));
+        return;
+      }
+      if (rest && restBy !== 'hand') setRest(false, true);
+      if (rest) return;
+      const t = ad.time();
+      if (loop && t >= loop.u.e + 0.12 && performance.now() - loop.at > 500) {
+        if (loop.ever) {
+          loop.at = performance.now();
+          ad.seek(Math.max(0, loop.u.s - 0.12));
+        } else endLoop();
+      }
+      if (hold && (performance.now() > hold.until || C.at(A, t).length || C.at(B, t).length)) hold = null;
+      cur = hold || C.show(A, B, link, t);
+      paint();
+      if (barsOn() && drag == null) paintBar();
+      else paintPlay();
+      if (listRows && panel.classList.contains('on')) markList(t);
+      if (++ticks % 8 === 0) paintExtra();
+    }
+    let ticks = 0;
+
+    function paint() {
+      const open = P.mode !== 'a' || !A.length || (cur.a.length && cur.a.includes(peeked)) || (!cur.a.length && cur.b.length && peeked === -2 - cur.b[0]);
+      const key = cur.a.join() + '|' + cur.b.join() + '|' + P.mode + '|' + open + '|' + (hold ? 1 : 0);
+      if (key === shown) return;
+      shown = key;
+      if (sel && !(cur.a.length && cur.a.includes(sel.i))) return; // 単語を見ているあいだは、その文を出したままにする
+      line(la, P.mode === 'b' && B.length ? [] : cur.a, A, info.a && info.a.lang, true);
+      const showB = open && cur.b.length;
+      line(lb, showB ? cur.b : [], B, info.b && info.b.lang, false);
+      hid.style.display = !open && cur.b.length ? '' : 'none';
+      subs.classList.toggle('just', !!hold);
+    }
+    // 1段ぶんの字を並べる。上の段は、語ごとに押せるようにする
+    let words = [];
+    function line(box, idx, cues, lang, tap) {
+      const inn = el('span', 'in');
+      if (tap) words = [];
+      idx.forEach((i, n) => {
+        if (n) inn.append('\n');
+        if (!tap) return inn.append(cues[i].t);
+        C.tokens(cues[i].t, lang).forEach((k, j) => {
+          if (!k.w) {
+            words.push({ i, j, t: k.t });
+            return inn.append(k.t);
+          }
+          const s = el('span', 'w', k.t);
+          const me = { i, j, t: k.t, w: true, el: s, n: words.length };
+          words.push(me);
+          s.addEventListener('click', (e) => {
+            e.stopPropagation();
+            pickWord(me);
+          });
+          inn.append(s);
+        });
+      });
+      box.replaceChildren(...(idx.length ? [inn] : []));
+    }
+
+    // 隠している日本語を見る。もうセリフが消えていたら、直前の文を英語といっしょに出し直す
+    function peek() {
+      buzz();
+      wake();
+      if (P.mode !== 'a') return;
+      if (cur.a.length || cur.b.length) {
+        const k = cur.a.length ? cur.a[0] : -2 - cur.b[0];
+        peeked = peeked === k ? -1 : k;
+      } else {
+        const i = C.lower(A, ad.time() + 0.01) - 1;
+        if (i < 0) return;
+        peeked = i;
+        hold = { a: [i], b: link.ab[i], until: performance.now() + 2600 };
+        cur = hold;
+      }
+      shown = '';
+      paint();
+    }
+
+    // 1文ぶんの、上の段と下の段の字
+    const textOf = (u) => A.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
+    const jaOf = (u) => [...new Set(link.ab.slice(u.i, u.j + 1).flat())].map((j) => B[j].t).join(' ').replace(/\n/g, ' ');
+    const unitOf = (i) => us.find((x) => x.i <= i && x.j >= i) || { i, j: i, s: A[i].s, e: A[i].e };
+
+    /* ----- 単語の意味 ----- */
+    let sel = null; // { i, from, to, was }
+    let seq = 0;
+    function pickWord(w) {
+      buzz();
+      const was = sel ? sel.was : ad.playing();
+      if (!sel) ad.pause();
+      let from = w.n;
+      let to = w.n;
+      // すぐ隣の語を続けて押したら、つなげて1つの言い回しとして調べる(give → up)
+      if (sel && sel.i === w.i && (w.n < sel.from || w.n > sel.to)) {
+        const gap = w.n > sel.to ? words.slice(sel.to + 1, w.n) : words.slice(w.n + 1, sel.from);
+        if (!gap.some((x) => x.w) && gap.map((x) => x.t).join('').trim().length < 2) {
+          from = Math.min(sel.from, w.n);
+          to = Math.max(sel.to, w.n);
+        }
+      }
+      sel = { i: w.i, from, to, was };
+      words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= from && x.n <= to));
+      openWord(words.slice(from, to + 1).map((x) => x.t).join(''));
+    }
+    async function openWord(text) {
+      const my = ++seq;
+      const lang = base(info.a && info.a.lang);
+      const u = unitOf(sel.i);
+      const ja = jaOf(u);
+      const item = { word: text, lang, line: textOf(u), ja, mean: '', note: '', t: u.s, ...ad.title() };
+      const h = el('h3', '', text);
+      const star = button('ib', '保存', () => toggleSave(item, star), icon('star'));
+      const quick = el('p', 'wait', '…');
+      const here = el('p', 'h wait', '考えています…');
+      const kids = [el('div', 'hd', h, button('ib', '発音を聞く', () => speak(text, info.a && info.a.lang), icon('sound')), env.native && env.has && env.has('book') ? button('ib', '辞書', () => env.native('book', { word: text }), icon('book')) : null, star, button('ib', '閉じる', () => closeWord(true), icon('close'))), quick];
+      if (env.explain) kids.push(here);
+      card.replaceChildren(...kids);
+      placeCard();
+      card.classList.add('on');
+      bars(false);
+      Promise.resolve(env.dict ? env.dict(text, lang) : null)
+        .catch(() => null)
+        .then((d) => {
+          if (my !== seq) return;
+          if (d && d.mean) {
+            quick.className = 'q';
+            quick.textContent = d.mean;
+            if (d.word && d.word.toLowerCase() !== text.toLowerCase()) h.append(el('small', '', d.word));
+            item.mean = item.mean || d.mean;
+          } else quick.remove();
+          placeCard();
+        });
+      if (!env.explain) return;
+      try {
+        const r = await env.explain({ word: text, line: item.line, ja, lang, title: item.title || '', before: A.slice(Math.max(0, sel.i - 3), sel.i).map((x) => x.t), after: A.slice(sel.i + 1, sel.i + 2).map((x) => x.t) });
+        if (my !== seq) return;
+        here.className = 'h';
+        here.replaceChildren(el('span', '', r.word && r.word.toLowerCase() !== text.toLowerCase() ? el('b', '', r.word + '　') : null, r.mean || '', r.note ? el('span', 'q', '\u3000' + r.note) : null));
+        item.here = r.mean;
+        item.note = r.note || '';
+        if (r.word) item.base = r.word;
+      } catch (e) {
+        if (my !== seq) return;
+        if (e && e.quiet) here.remove();
+        else here.textContent = (e && e.message) || 'いまは説明を出せません';
+      }
+      placeCard();
+    }
+    function placeCard() {
+      const r = subs.getBoundingClientRect();
+      const y = la.getBoundingClientRect();
+      const topY = y.height ? y.top : r.top;
+      const H = window.innerHeight;
+      // 字幕の下が広く空いていれば(たて向き)下に、そうでなければ字幕の上に出す
+      const under = H - r.bottom > 230;
+      card.style.setProperty('--cardb', under ? 'auto' : Math.round(H - topY + 8) + 'px');
+      card.style.setProperty('--cardt', under ? Math.round(r.bottom + 12) + 'px' : 'auto');
+      card.style.setProperty('--cardh', Math.max(110, Math.round(under ? H - r.bottom - 30 : topY - 18)) + 'px');
+    }
+    function closeWord(resume) {
+      if (!sel) return;
+      const was = sel.was;
+      sel = null;
+      seq++;
+      card.classList.remove('on');
+      words.forEach((x) => x.el && x.el.classList.remove('sel'));
+      shown = '';
+      if (late) api.patch(late);
+      if (resume && was) ad.play();
+    }
+    let late = null;
+    function speak(text, lang) {
+      try {
+        speechSynthesis.cancel();
+        const s = new SpeechSynthesisUtterance(text);
+        const l = base(lang);
+        s.lang = { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP', fr: 'fr-FR', es: 'es-ES', de: 'de-DE', zh: 'zh-CN' }[l] || lang || 'en-US';
+        s.rate = 0.9;
+        speechSynthesis.speak(s);
+      } catch (e) {}
+    }
+    async function toggleSave(item, b) {
+      try {
+        if (item.id) {
+          await env.unsave(item.id);
+          item.id = null;
+          b.classList.remove('lit');
+          return toast('保存をやめました');
+        }
+        b.classList.add('lit');
+        const r = await env.save(item);
+        item.id = (r && r.id) || 'x';
+        buzz();
+        toast('保存しました');
+      } catch (e) {
+        b.classList.remove('lit');
+        toast((e && e.message) || '保存できませんでした', 2200);
+      }
+    }
+    // いまの文(消えていれば直前の文)を、まるごと保存
+    async function saveLine() {
+      let i = cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
+      if (i < 0 || !A[i]) return toast('保存する文がありません');
+      const u = unitOf(i);
+      const item = { word: '', lang: base(info.a && info.a.lang), line: textOf(u), ja: jaOf(u), t: u.s, ...ad.title() };
+      await toggleSave(item, bStar);
+      setTimeout(() => bStar.classList.remove('lit'), 1500);
+      bars(true, !ad.playing());
+    }
+
+    /* ----- 設定と一覧 ----- */
+    let listRows = null;
+    function openPanel(title, body) {
+      closeWord(false);
+      panel.replaceChildren(el('div', 'ph', el('span', '', title), button('ib', '閉じる', closePanel, icon('close'))), body);
+      panel.classList.add('on');
+      wrap.classList.add('pan');
+      bars(false);
+    }
+    function closePanel() {
+      panel.classList.remove('on');
+      wrap.classList.remove('pan');
+      listRows = null;
+    }
+    function choices(title, opts, now, pick, tip) {
+      const box = el('div', 'opts');
+      opts.forEach(([v, label]) => {
+        const b = button(v === now ? 'on' : '', label, () => {
+          [...box.children].forEach((x) => x.classList.toggle('on', x === b));
+          pick(v);
+        }, label);
+        box.append(b);
+      });
+      return el('div', 'set', el('h4', '', title), box, tip ? el('p', '', tip) : null);
+    }
+    const set = (k, v) => {
+      P[k] = v;
+      keep();
+      look();
+    };
+    function openSet() {
+      const body = el('div', 'body');
+      const at = (s) => info.list.findIndex((x) => s && x.id === s.id);
+      // 言葉が何十もあるときは、よく使う言葉だけを先に見せる
+      const ls = info.list.map((x, i) => [i, x.label]);
+      const few = ls.filter(([i]) => /^(en|ko|ja)$/.test(base(info.list[i].lang)) || i === at(info.a) || i === at(info.b));
+      const tracks = (title, more, now, pick) => {
+        const make = (xs) => choices(title, [...xs, ...more], now, pick);
+        if (ls.length - few.length < 3) return make(ls);
+        const box = make(few);
+        const all = button('', 'ほかの言葉', () => box.replaceWith(make(ls)), 'ほかの言葉…');
+        box.querySelector('.opts').append(all);
+        return box;
+      };
+      body.append(choices('字の大きさ', SIZES, P.size, (v) => set('size', v)));
+      body.append(choices('字の見た目', [['edge', '白い字に黒いふち'], ['box', '黒い地に白い字']], P.look, (v) => set('look', v)));
+      body.append(choices('字の高さ', [[0, 'いちばん下'], [22, '少し上'], [48, 'もっと上']], P.lift, (v) => set('lift', v)));
+      if (ls.length) {
+        body.append(tracks('上の段(学ぶ言葉)', [], at(info.a), (v) => env.pick('a', info.list[v])));
+        body.append(tracks('下の段', [[-1, 'なし']], at(info.b), (v) => env.pick('b', info.list[v] || null)));
+      }
+      if (info.audio.length > 1) body.append(choices('声', info.audio.map((x, i) => [i, x.label]), info.audio.findIndex((x) => x.on), (v) => env.audio(info.audio[v])));
+      if (ad.shift && (A.length || B.length)) {
+        const say = () => {
+          const s = ad.shift();
+          return s ? (s > 0 ? s.toFixed(1) + '秒 早く出す' : (-s).toFixed(1) + '秒 遅く出す') : 'ずれの直しなし';
+        };
+        const p = el('p', '', say());
+        const go = (d) => () => {
+          ad.shift(d);
+          p.textContent = say();
+          shown = '';
+          tick();
+        };
+        body.append(el('div', 'set', el('h4', '', '字幕と声がずれているとき'), el('div', 'opts', button('', '字幕を0.5秒早く', go(0.5), '0.5秒 早く'), button('', '字幕を0.5秒遅く', go(-0.5), '0.5秒 遅く'), button('', 'もとに戻す', go(0), 'もとに戻す')), p));
+      }
+      body.append(choices('効果音の説明', [[true, '出さない'], [false, '出す']], P.sfx, (v) => {
+        set('sfx', v);
+        env.again && env.again();
+      }, '[ドアの音] や (笑い声) のような、音の説明の字幕です。'));
+      body.append(choices('サイトのボタンを使う', [[1, '字幕の画面をいったんどける']], 0, () => {
+        closePanel();
+        setRest(true, false, 'hand');
+      }, '画質の変更など、サイト側の操作をしたいときに。上の「字幕の画面に戻る」で戻ります。'));
+      openPanel('設定', body);
+    }
+    function openList() {
+      const body = el('div', 'body');
+      if (!us.length) body.append(el('p', '', '字幕がまだありません'));
+      listRows = us.map((u) => {
+        const ja = P.mode !== 'a' && jaOf(u);
+        const b = button('row', '', () => {
+          endLoop();
+          ad.seek(Math.max(0, u.s - 0.1));
+          ad.play();
+          shown = '';
+        }, el('div', '', textOf(u)), ja ? el('div', '', ja) : null);
+        b.removeAttribute('aria-label');
+        body.append(b);
+        return b;
+      });
+      openPanel('字幕の一覧', body);
+      markList(ad.time(), true);
+    }
+    let marked = -1;
+    function markList(t, jump) {
+      let k = -1;
+      for (let i = 0; i < us.length && us[i].s <= t + 0.1; i++) k = i;
+      if (k === marked && !jump) return;
+      if (listRows[marked]) listRows[marked].classList.remove('now');
+      marked = k;
+      const r = listRows[k];
+      if (!r) return;
+      r.classList.add('now');
+      const box = r.parentNode;
+      const want = r.offsetTop - box.offsetTop - box.clientHeight * 0.36;
+      box.scrollTo({ top: want, behavior: jump ? 'auto' : 'smooth' });
+    }
+
+    /* ----- サイト側のボタン(イントロを飛ばす・次の話) ----- */
+    let extraKey = '';
+    function paintExtra() {
+      const xs = (ad.extra && ad.extra()) || [];
+      const key = xs.map((x) => x.label).join('|');
+      if (key === extraKey) return;
+      extraKey = key;
+      extra.replaceChildren(...xs.map((x) => button('', x.label, () => x.run(), icon('skip', 20), x.label)));
+    }
+
+    /* ----- 引っ込む(広告・サイト側の操作) ----- */
+    let restBy = '';
+    const WHY = (w) => (typeof w === 'string' ? w : 'ad');
+    const NOTE = { ad: '広告のあいだは、字幕を休んでいます', ask: 'サイトからの確認です。答えると字幕に戻ります', end: '見終わりました', err: 'サイト側のエラーで止まっています', hand: '字幕の画面に戻る' };
+    function setRest(v, force, by) {
+      if (!v && !force && restBy !== 'hand' && ad.ad && ad.ad()) return;
+      if (v) {
+        closeWord(false);
+        closePanel();
+        endLoop();
+      }
+      rest = v;
+      restBy = v ? by || 'ad' : '';
+      host.classList.toggle('rest', v);
+      note.textContent = NOTE[restBy] || NOTE.ad;
+      note.classList.toggle('tap', restBy === 'hand');
+      shown = '';
+      env.rest && env.rest(v);
+    }
+
+    /* ----- 見た目をそろえる ----- */
+    function look() {
+      host.style.setProperty('--k', P.size);
+      host.style.setProperty('--lift', P.lift + 'px');
+      wrap.classList.toggle('edge', P.look !== 'box');
+      wrap.classList.toggle('box', P.look === 'box');
+      bPeek.style.display = P.mode === 'a' && B.length && A.length ? '' : 'none';
+      const s1 = info.a ? short(info.a.lang) : '英';
+      const s2 = info.b ? short(info.b.lang) : '日';
+      bPeek.firstChild.textContent = s2;
+      hid.textContent = long(info.b && info.b.lang) + 'を見る';
+      seg.replaceChildren(
+        ...[
+          ['both', s1 + '＋' + s2],
+          ['a', s1 + 'だけ'],
+          ['b', s2 + 'だけ'],
+        ].map(([v, t]) =>
+          button(P.mode === v ? 'on' : '', t, () => {
+            P.mode = v;
+            peeked = -1;
+            keep();
+            look();
+            bars(true, !ad.playing());
+          }, t),
+        ),
+      );
+      seg.style.display = A.length && B.length ? '' : 'none';
+      shown = '';
+      if (on) paint();
+    }
+    const keep = () => env.savePrefs({ ...P });
+
+    function clean(tr) {
+      if (!tr) return [];
+      const out = [];
+      for (const c of tr.cues) {
+        if (P.sfx && c.sfx) continue;
+        let t = c.t;
+        if (P.sfx && tr.sfx !== false) t = C.noSfx(t, tr.lang);
+        if (!t) continue;
+        out.push({ ...c, t: C.flow(t, tr.lang) });
+      }
+      return out;
+    }
+
+    let titled = '';
+    const api = {
+      host,
+      prefs: P,
+      // 字幕を入れる。a=上の段、b=下の段。どちらも { id, lang, label, cues } か null
+      setSubs(a, b, more) {
+        late = null;
+        closeWord(true);
+        endLoop();
+        info = { ...info, a, b, ...(more || {}) };
+        A = clean(a);
+        B = clean(b);
+        link = C.pair(A, B);
+        us = C.units(A.length ? A : B, (A.length ? a : b || {}).lang);
+        if (!A.length) us = [];
+        peeked = -1;
+        hold = null;
+        cur = { a: [], b: [] };
+        look();
+        tick();
+      },
+      // 下の段だけ差し替える(訳があとから届くとき)。見ている単語やくり返しはそのまま
+      patch(b) {
+        if (sel) return void (late = b);
+        late = null;
+        info = { ...info, b };
+        const had = B.length;
+        B = clean(b);
+        link = C.pair(A, B);
+        hold = null;
+        shown = '';
+        if (!had !== !B.length) look();
+        tick();
+      },
+      // 画面の切り欠き(l r t b、ポイント)と、ページの縮み(z)に合わせる
+      fit(g) {
+        const z = g.z || 1;
+        host.style.setProperty('--z', z);
+        for (const k of ['l', 'r', 't', 'b']) host.style.setProperty('--s' + k, Math.round((g[k] || 0) * z) + 'px');
+      },
+      setInfo(more) {
+        info = { ...info, ...more };
+        look();
+      },
+      setTitle() {
+        const t = ad.title() || {};
+        const k = (t.title || '') + '\n' + (t.part || '');
+        if (k === titled) return;
+        titled = k;
+        name.replaceChildren(t.title || '', t.part ? el('small', '', t.part) : '');
+      },
+      open() {
+        if (!host.isConnected) (document.body || document.documentElement).append(host);
+        if (on) return;
+        on = true;
+        host.classList.add('on');
+        api.setTitle();
+        paintRate();
+        if (P.rate !== 1) ad.rate(P.rate);
+        look();
+        bars(true);
+        clearInterval(timer);
+        timer = setInterval(tick, 60);
+        tick();
+      },
+      close() {
+        if (!on) return;
+        closeWord(false);
+        endLoop();
+        closePanel();
+        on = false;
+        host.classList.remove('on');
+        clearInterval(timer);
+      },
+      destroy() {
+        api.close();
+        host.remove();
+      },
+      toast,
+      again,
+      peek,
+      step,
+      toggle,
+      setRest,
+      get on() {
+        return on;
+      },
+      get now() {
+        return { cur, A, B, link, us, loop, sel, rest };
+      },
+      tick,
+    };
+    look();
+    return api;
+  };
+  root.FutaUI.names = { short, long, base, hms };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* sites/youtube.js */
+// つなぎ役: YouTube(m.youtube.com と www.youtube.com の /watch だけ。ショートは対象外)
+// 字幕ファイルの住所には「通行証」が要る。プレーヤーが自分で取った住所を手がかりに、言葉だけ変えて取る。
+// 頼みすぎると止められるので、1本の動画で自分から頼むのは数回まで。
+(function (root) {
+  'use strict';
+  root.FutaSites.youtube = function (L) {
+    const C = root.FutaCore;
+    const { q, sleep, until } = root.FutaKit;
+    const LIMIT = 4;
+
+    let info = null; // いまの動画の説明(題・字幕の一覧・音声)
+    let look = 0;
+    let bodies = new Map(); // もう手に入れた字幕の中身
+    let pass = ''; // 通行証つきの住所
+    let used = 0;
+    let bad = new Set(); // 空で返ってきた住所(2度頼まない)
+    let forced = false;
+
+    const box = () => document.getElementById('movie_player');
+    const id = () => (/^\/watch/.test(location.pathname) ? new URLSearchParams(location.search).get('v') || '' : '');
+    const video = () => {
+      const b = box();
+      return b ? q('video.html5-main-video', b) || q('video', b) : null;
+    };
+    const ad = () => {
+      const b = box();
+      return !!b && /\bad-(showing|interrupting)\b/.test(b.className);
+    };
+    const key = (p) => ['v', 'lang', 'kind', 'name', 'tlang'].map((k) => p.get(k) || '').join('\t');
+    const base = (l) => (l || '').toLowerCase().split('-')[0];
+
+    function saw(u, text) {
+      const p = new URL(u, location.href).searchParams;
+      if (p.get('v') !== id()) return;
+      if (p.get('pot')) pass = new URL(u, location.href).href;
+      if (text && text[0] === '{') bodies.set(key(p), text);
+    }
+    L.hear((m) => m.k === 'body' && saw(m.url, m.text));
+    try {
+      performance.setResourceTimingBufferSize(4000);
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => e.name.includes('/api/timedtext?') && saw(e.name))).observe({ type: 'resource', buffered: true });
+    } catch (e) {}
+
+    function refresh(force) {
+      const v = id();
+      if (!v || (!force && performance.now() - look < 700)) return;
+      look = performance.now();
+      const i = L.ask('info');
+      if (i && i.id === v) info = i;
+    }
+
+    // 通行証つきの住所を手に入れる。字幕がオフだと来ないので、少し待ってだめなら1回だけ出させる
+    async function permit(lang) {
+      const v = id();
+      const ok = () => (id() !== v ? 'x' : pass && new URL(pass).searchParams.get('v') === v && pass);
+      let r = await until(ok, forced ? 200 : 2500);
+      if (!r) {
+        forced = true;
+        L.ask('capOn', lang);
+        r = await until(ok, 9000);
+        // オフだった人の画面に字幕を残さない(こちらの字幕が出ているので、どちらでも見た目は同じ)
+        L.ask('capBack');
+      }
+      if (r === 'x') throw new Error('動画が変わりました');
+      if (!r) throw new Error('YouTube から字幕を受け取れませんでした');
+      return r;
+    }
+
+    async function load(t, tl) {
+      const want = [id(), t.lang, t.kind, t.key, tl || ''].join('\t');
+      const have = () => bodies.get(want);
+      if (!have()) {
+        const u = new URL(await permit(t.lang));
+        const s = u.searchParams;
+        const put = (k, x) => (x ? s.set(k, x) : s.delete(k));
+        put('lang', t.lang);
+        put('kind', t.kind);
+        put('name', t.key);
+        put('tlang', tl);
+        put('fmt', 'json3');
+        if (!have()) {
+          if (bad.has(want)) throw new Error('この字幕は空でした');
+          if (used >= LIMIT) throw new Error('この動画ではもう頼めません');
+          used++;
+          let text = '';
+          for (const wait of [0, 4000, 15000]) {
+            if (wait) await sleep(wait);
+            try {
+              text = await L.text(u.href, { credentials: 'include', referrerPolicy: undefined });
+              break;
+            } catch (e) {
+              if (e.status !== 429) throw e;
+            }
+          }
+          if (text.length < 3) {
+            bad.add(want);
+            throw new Error('字幕が空で返ってきました');
+          }
+          bodies.set(want, text);
+        }
+      }
+      const r = C.parseJson3(JSON.parse(have()));
+      return r.words ? { cues: C.wordsToCues(r.words, tl || t.lang) } : { cues: C.cut(r.cues) };
+    }
+
+    // もとの言葉: 音声の「オリジナル」→ 自動字幕の言葉(=話している言葉)→ 手作りの字幕が1つだけならその言葉
+    function orig() {
+      if (!info) return '';
+      const a = info.audio.find((x) => x.orig);
+      if (a) return a.id.split('.')[0];
+      const auto = info.tracks.find((t) => t.kind === 'asr');
+      if (auto) return auto.lang;
+      return info.tracks.length === 1 ? info.tracks[0].lang : '';
+    }
+    const roman = (l) => /-Latn/i.test(l);
+
+    return {
+      key: 'youtube',
+      name: 'YouTube',
+      home: 'https://m.youtube.com/',
+      id,
+      video,
+      ad,
+      modal: () => false,
+      error() {
+        const v = video();
+        if (v && v.currentTime > 0 && !v.error) return null;
+        const r = L.ask('bad');
+        if (!r || /^LIVE_STREAM/.test(r.code)) return null;
+        return { code: r.code, text: r.text.slice(0, 240), tip: r.code === 'LOGIN_REQUIRED' ? 'YouTube にログインすると見られることがあります。' : '' };
+      },
+      css: '.ytp-caption-window-container,.caption-window{opacity:0!important;pointer-events:none!important}',
+      // 画面いっぱいにする箱
+      stage: box,
+      reset() {
+        info = null;
+        look = 0;
+        bodies = new Map();
+        pass = '';
+        used = 0;
+        bad = new Set();
+        forced = false;
+      },
+      step: () => refresh(false),
+      // 自動で開いてよいか。もとの言葉が日本語の動画と、生放送・字幕の無い動画は、ふつうに見てもらう
+      auto() {
+        refresh(!info);
+        if (!info) return null;
+        if (info.live || !info.tracks.length) return false;
+        return base(orig()) !== 'ja';
+      },
+      orig,
+      tracks() {
+        refresh(!info);
+        if (!info) return null;
+        const names = {};
+        return info.tracks
+          .filter((t) => !roman(t.lang))
+          .map((t) => {
+            const lang = root.FutaUI.names.long(t.lang);
+            let label = lang + (t.kind === 'asr' ? '(自動)' : t.key ? '(' + t.key + ')' : '');
+            names[label] = (names[label] || 0) + 1;
+            if (names[label] > 1) label += ' ' + names[label];
+            return { id: t.vss || t.lang + t.kind + t.key, lang: t.lang, label, cc: false, auto: t.kind === 'asr', get: () => load(t, ''), rough: t.tl && base(t.lang) !== 'ja' ? () => load(t, 'ja') : null };
+          });
+      },
+      audio() {
+        if (!info || info.audio.length < 2) return [];
+        return info.audio.map((a) => ({ id: a.id, lang: a.id.split('.')[0], label: a.label || a.id, on: a.id === info.now, orig: a.orig, set: () => L.ask('audio', a.id) }));
+      },
+      title: () => ({ title: info ? info.title : '', part: info ? info.by : '' }),
+      clock() {
+        const v = video();
+        return { off: 0, dur: (v && v.duration) || (info && info.len) || 0 };
+      },
+      seek(t) {
+        const v = video();
+        // 近い所はそのまま動かすほうが速い。遠い所は、続きを読み込む都合があるのでプレーヤーに頼む
+        if (v && Math.abs(v.currentTime - t) < 60) v.currentTime = t;
+        else if (L.ask('seek', t) === null && v && Math.abs(v.currentTime - t) > 1) v.currentTime = t;
+      },
+      play: () => video() && video().play().catch(() => L.ask('play')),
+      pause: () => video() && video().pause(),
+      rate(r) {
+        const v = video();
+        if (v) v.playbackRate = r;
+      },
+      sound: () => L.ask('sound'),
+      extra: () => [],
+      leave: () => 'stay', // ページに戻るだけ(動画は小さく続く)
+      diag: () => ({ 一覧: info ? info.tracks.length + '本' : 'なし', もと: orig(), 通行証: !!pass, 頼んだ回数: used, 音声: info && info.now }),
+    };
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* sites/netflix.js */
+// つなぎ役: Netflix(/watch/番号 の画面)
+// 時刻・移動・速さは、必ず Netflix のプレーヤーに頼む(動画の時刻を直接書きかえるとエラーで止まる)。
+(function (root) {
+  'use strict';
+  root.FutaSites.netflix = function (L) {
+    const { q, qa, seen, text, press, parse, until } = root.FutaKit;
+    // 字幕の形式。上にあるものほど読みやすい
+    const ORDER = ['webvtt-lssdh-ios8', 'webvtt-lssdh-ios13', 'dfxp-ls-sdh', 'simplesdh', 'imsc1.1'];
+    const RETRY = 'futajimaku:again:';
+
+    const lists = new Map(); // 作品の番号 → { 字幕の一覧, 長さ }
+    let ready = new Map(); // 読み終わった字幕
+    let st = null; // プレーヤーのいまの様子
+    let at = 0;
+    let off = 0;
+    let audios = null;
+    let name = null;
+    let line = Promise.resolve(); // 読み込みの頼みごとは1つずつ
+
+    const id = () => (/^\/watch\/(\d+)/.exec(location.pathname) || [])[1] || '';
+    const movie = () => (st && st.id) || id();
+    const video = () => {
+      const vs = qa('.watch-video video, [data-uia="player"] video').filter((v) => v.isConnected);
+      return (vs.length ? vs : qa('video')).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || null;
+    };
+
+    function merge(m, list, len) {
+      const x = lists.get(m) || { list: new Map(), len: 0 };
+      lists.delete(m);
+      lists.set(m, x);
+      x.len = len || x.len;
+      for (const t of list) {
+        const o = x.list.get(t.tid);
+        x.list.set(t.tid, o && !Object.keys(t.files).length ? { ...t, files: o.files } : t);
+      }
+      if (lists.size > 10) lists.delete(lists.keys().next().value);
+    }
+    L.hear((m) => m.k === 'subs' && Array.isArray(m.list) && merge(String(m.id), m.list, m.len));
+    const pull = (deep) => {
+      const r = L.ask('tracks', !!deep);
+      if (r && r.id) merge(String(r.id), r.list, 0);
+    };
+
+    function step() {
+      if (performance.now() - at < 200) return;
+      at = performance.now();
+      st = L.ask('state');
+      const v = video();
+      if (!st || !v || st.ad || typeof st.seg !== 'number' || typeof st.cur !== 'number') return;
+      // 字幕の時刻(本編の時刻)と、動画の時刻のずれ。広告が入ると、その長さだけずれる
+      const d = Math.abs(st.cur / 1000 - v.currentTime) < 0.7 ? (st.seg - st.cur) / 1000 : st.seg / 1000 - v.currentTime;
+      if (Math.abs(d - off) > 0.35) off = Math.abs(d) < 0.35 ? 0 : d;
+    }
+
+    // その字幕の住所をもらう。まだ無ければ、だんだん強い頼み方に変えていく
+    async function files(t) {
+      const m = movie();
+      const have = () => {
+        const x = lists.get(m);
+        const o = x && x.list.get(t.tid);
+        return o && Object.keys(o.files).length ? o.files : null;
+      };
+      const look = () => {
+        pull(false);
+        return have();
+      };
+      if (have() || look()) return have();
+      // 1) 画面の字幕は変えずに、その言葉だけ読み込んでもらう
+      await L.later('load', 12000, t.tid).catch((e) => (L.why = String(e.message)));
+      if (await until(look, 2500, 250)) return have();
+      if (movie() !== m) throw new Error('作品が変わりました');
+      // 2) 画面の字幕をいったん切り替えて読み込ませ、すぐ戻す
+      if (L.ask('swap', t.tid)) {
+        const ok = await until(look, 8000, 250);
+        setTimeout(() => L.ask('swapBack'), 300);
+        if (ok) return have();
+      }
+      // 3) プレーヤーの中を歩いて探す
+      pull(true);
+      if (have()) return have();
+      // 4) はじめから全部の言葉をもらう形で、1回だけ開き直す
+      let once = true;
+      try {
+        once = !sessionStorage.getItem(RETRY + m);
+        sessionStorage.setItem(RETRY + m, '1');
+      } catch (e) {
+        once = false;
+      }
+      if (once && id() === m && L.ask('askAll')) {
+        location.reload();
+        await new Promise(() => {});
+      }
+      throw new Error('Netflix から字幕を受け取れませんでした');
+    }
+    async function read(t) {
+      const f = await files(t);
+      const names = Object.keys(f).sort((a, b) => (ORDER.indexOf(a) + 1 || 9) - (ORDER.indexOf(b) + 1 || 9));
+      let best = null;
+      let err;
+      for (const k of names) {
+        // 日本語は、形式によって行が欠けていることがある。2つの形式を見比べて、多いほうを使う
+        if (best && !(/^ja/.test(t.lang) && k === 'imsc1.1')) continue;
+        try {
+          const c = parse(await L.texts(f[k]));
+          if (c.length && (!best || c.length > best.length * 1.1)) best = c;
+        } catch (e) {
+          err = e;
+        }
+      }
+      if (!best) throw err || new Error('字幕の中身が空でした');
+      return { cues: best };
+    }
+    function get(t) {
+      const k = movie() + '\t' + t.tid;
+      if (!ready.has(k)) {
+        const p = (line = line.catch(() => {}).then(() => read(t)));
+        ready.set(k, p);
+        p.catch(() => ready.delete(k));
+      }
+      return ready.get(k);
+    }
+
+    const audioNow = () => {
+      if (!audios || !audios.length) audios = L.ask('audioList');
+      return (audios || []).map((a) => ({ ...a, on: !!st && a.id === st.audio }));
+    };
+    const SKIP = [
+      ['player-skip-intro', 'イントロを飛ばす'],
+      ['player-skip-recap', 'あらすじを飛ばす'],
+      ['player-skip-preplay', '飛ばす'],
+      ['next-episode-seamless-button', '次の話へ'],
+      ['next-episode-seamless-button-draining', '次の話へ'],
+      ['watch-credits-seamless-button', 'クレジットを見る'],
+      ['interrupt-autoplay-continue', '続けて見る'],
+    ];
+
+    return {
+      key: 'netflix',
+      name: 'Netflix',
+      home: 'https://www.netflix.com/browse',
+      id,
+      video,
+      step,
+      ad: () => !!(st && st.ad) || seen(q('[data-uia^="ads-info"]')),
+      modal: () => qa('[role="dialog"], [data-uia*="pin-entry"]').some(seen),
+      error() {
+        const e = qa('.nfp-fatal-error-view, [data-uia="error-page-container"], [data-uia="nfplayer-error"]').find(seen);
+        if (!e) return null;
+        const s = text(e);
+        const code = (/\b[A-Z]{1,4}-?\d{3,5}(?:-[A-Z0-9]+)*\b/.exec(s) || [''])[0];
+        const tip = /^S73(51|61)/.test(code) ? 'このアプリの部品では再生が始まりませんでした。記録をもとに直します。' : '帯の「更新」でだめなら、「設定と使い方」の「ログインからやり直す」で Netflix を選んでみてください。';
+        return { code, text: s.slice(0, 240), tip };
+      },
+      // 見終わったあとの、次の作品をすすめる画面
+      over: () => !!(st && st.ended) || seen(q('[data-uia="postplay-background"], .postplay, [data-uia="promoted-video-actions"]')),
+      css: '.player-timedtext{visibility:hidden!important;opacity:0!important}',
+      stage: () => null,
+      reset() {
+        st = null;
+        at = 0;
+        off = 0;
+        audios = null;
+        name = null;
+        ready = new Map();
+      },
+      auto: () => (st && st.id ? true : null),
+      orig() {
+        const xs = audioNow().filter((a) => !a.assist);
+        const o = xs.find((a) => a.orig) || xs.find((a) => a.on);
+        return o ? o.lang : '';
+      },
+      tracks() {
+        let x = lists.get(movie());
+        if (!x || !x.list.size) {
+          pull(false);
+          x = lists.get(movie());
+        }
+        if (!x || !x.list.size) return null;
+        const names = {};
+        return [...x.list.values()].map((t) => {
+          let label = (t.label || root.FutaUI.names.long(t.lang)) + (t.cc && !/CC|字幕ガイド/.test(t.label) ? '[CC]' : '');
+          names[label] = (names[label] || 0) + 1;
+          if (names[label] > 1) label += ' ' + names[label];
+          return { id: t.tid, lang: t.lang, label, cc: t.cc, auto: false, get: () => get(t) };
+        });
+      },
+      audio: () => audioNow().map((a) => ({ ...a, set: () => L.ask('audio', a.id) })),
+      title() {
+        if (!name || !name.title) name = L.ask('title') || name;
+        if (name && name.title) return name;
+        const e = q('[data-uia="video-title"]');
+        if (e) {
+          const h = q('h4', e);
+          const s = qa('span', e).map(text).filter(Boolean);
+          if (h || s.length) return { title: h ? text(h) : s[0] || text(e), part: (h ? s : s.slice(1)).join(' ') };
+          if (text(e)) return { title: text(e), part: '' };
+        }
+        return { title: '', part: '' };
+      },
+      clock() {
+        const v = video();
+        const x = lists.get(movie());
+        return { off, dur: (st && st.d / 1000) || (x && x.len / 1000) || (v && v.duration) || 0 };
+      },
+      seek: (t) => L.ask('seek', t * 1000),
+      play: () => L.ask('play'),
+      pause: () => L.ask('pause'),
+      rate: (r) => L.ask('rate', r),
+      extra() {
+        const out = [];
+        for (const [k, label] of SKIP) {
+          const e = q('[data-uia="' + k + '"]');
+          if (e && seen(e) && !out.some((x) => x.label === label)) out.push({ label, run: () => press(e) });
+        }
+        return out;
+      },
+      leave: () => 'back',
+      diag() {
+        const x = lists.get(movie());
+        const xs = x ? [...x.list.values()] : [];
+        return { プレーヤー: st ? st.sid : 'なし', 作品: movie(), 一覧: xs.length + '本', 住所あり: xs.filter((t) => Object.keys(t.files).length).map((t) => t.lang + (t.cc ? '(CC)' : '')).join(' '), ずれ: off.toFixed(2) + '秒', 音声: st && st.audio };
+      },
+    };
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* sites/prime.js */
+// つなぎ役: Amazon プライム・ビデオ(作品のページの上に、プレーヤーがかぶさって開く)
+// 広告が入ると動画の時刻と字幕ファイルの時刻がずれる。画面に出ている字幕と同じ文を字幕ファイルから探し、ずれを割り出す。
+(function (root) {
+  'use strict';
+  root.FutaSites.prime = function (L) {
+    const { q, qa, seen, text, press, parse, until } = root.FutaKit;
+    const SDK = 'atvwebplayersdk-';
+    // 部品の名前は、古い画面ではクラス、新しい画面では id に付いている
+    const part = (...n) => n.map((x) => '.' + SDK + x + ',#' + SDK + x).join(',');
+    const CAPS = 'atvwebplayersdk_html5_previous_captions';
+
+    const res = new Map(); // 作品の番号 → 字幕の一覧・長さ・音声
+    let ready = new Map();
+    let index = new Map(); // 文 → 字幕ファイルでの時刻 [{ s, e }]
+    let now = null; // いま流れている作品
+    let off = 0;
+    let sure = false; // ずれが分かったか
+    let far = false; // 大きく移った
+    let doubt = false; // 大きく移ったので、いまのずれのままでよいか確かめたい
+    let marks = [];
+    let lastText = null; // 前に見えた文(null はまだ何も見ていない)
+    let since = 0;
+    let wasAd = false;
+    let sought = 0;
+    let lastT = 0;
+    let lastAt = 0;
+    let watched = null; // 見張っている、元の字幕の箱
+    let asked = new Set();
+    let gone = 0;
+
+    // 字幕が切ってあると、ずれを割り出せない。はじめての人だけ、英語字幕を出した状態から始める
+    try {
+      if (!localStorage.getItem(CAPS)) localStorage.setItem(CAPS, JSON.stringify({ language: 'en', type: 'Subtitle', subtype: 'Dialog' }));
+    } catch (e) {}
+
+    L.hear((m) => {
+      if (m.k !== 'subs' || !Array.isArray(m.list)) return;
+      if (m.len && m.len < 300000) return; // 予告編
+      const o = res.get(m.id);
+      res.delete(m.id);
+      res.set(m.id, o && !m.list.length ? { ...m, list: o.list } : m);
+      if (res.size > 8) res.delete(res.keys().next().value);
+    });
+
+    const urlId = () => (/\/(?:detail|dp)\/([A-Z0-9]{10,30})/i.exec(location.pathname) || [])[1] || '';
+    const near = (v, r) => r.len && Math.abs(v.duration * 1000 - r.len) <= 3000;
+    function find() {
+      const vs = qa('video').filter((v) => !v.classList.contains('tst-video-overlay-player-html5') && (v.currentSrc || v.srcObject || v.readyState > 0) && v.duration > 0 && seen(v));
+      const all = [...res.values()].reverse();
+      for (const v of vs) {
+        const r = all.find((x) => near(v, x));
+        if (r) return { v, r };
+      }
+      // 広告が埋めこまれていると、動画の長さは本編より長い
+      const v = vs.filter((x) => x.duration >= 300 || x.duration === Infinity).sort((a, b) => b.duration - a.duration)[0];
+      if (!v) return null;
+      const r = all.find((x) => x.id === urlId()) || all.filter((x) => x.len && v.duration * 1000 > x.len && v.duration * 1000 - x.len < 1500000)[0] || (now && now.r) || all[0] || null;
+      return { v, r };
+    }
+
+    // iPhone の部品では、動画の時刻がどこから数えた物かを、サイトがここに書いている
+    const zero = (v) => {
+      try {
+        const d = v.getStartDate ? +v.getStartDate() : 0;
+        return Math.abs(d) < 1e8 ? d / 1000 : 0;
+      } catch (e) {
+        return 0;
+      }
+    };
+    const plain = (s) => s.toLowerCase().replace(/<[^>]*>/g, '').replace(/&[a-z]+;/g, '').replace(/[\s\p{P}\p{S}]/gu, '');
+    function addIndex(cues) {
+      const put = (k, c) => {
+        if (k.length < 2) return;
+        if (!index.has(k)) index.set(k, []);
+        const l = index.get(k);
+        if (!l.some((x) => Math.abs(x.s - c.s) < 0.05)) l.push(c);
+      };
+      cues.forEach((c) => {
+        put(plain(c.t), c);
+        const ls = c.t.split('\n');
+        if (ls.length > 1) put(plain(ls[0]), c);
+      });
+    }
+    // 画面に出ている1枚(文と、動画の時刻での始まり)
+    function shown(v) {
+      for (const t of v.textTracks || []) {
+        if (t.mode === 'disabled' || !t.activeCues) continue;
+        const c = [...t.activeCues].filter((x) => x.text);
+        if (c.length) return { key: c.map((x) => plain(x.text)).join(''), keys: c.map((x) => plain(x.text)), s: c[0].startTime, fine: true };
+      }
+      const e = q(part('captions-text')) || q(part('captions-overlay'));
+      const s = e ? plain(e.textContent || '') : '';
+      return s ? { key: s, keys: [s], s: v.currentTime, fine: false } : null;
+    }
+    // 動画の時刻が、ふつうに進んだ以上に動いていたら、移動があったと考える。動いた秒数を返す
+    function moved(v) {
+      const t = v.currentTime;
+      const n = performance.now();
+      const d = Math.abs(t - lastT - ((v.paused ? 0 : n - lastAt) / 1000) * (v.playbackRate || 1));
+      lastT = t;
+      lastAt = n;
+      if (d > 1) sought = n;
+      return d;
+    }
+    function align(v) {
+      const c = shown(v);
+      const k = c ? c.key : '';
+      let hit = null;
+      if (c) for (const x of [c.key, ...c.keys]) if (index.has(x)) hit = hit || index.get(x);
+      if (doubt && hit && k.length > 5) {
+        const t = v.currentTime + off;
+        if (hit.some((x) => t > x.s - 0.4 && t < x.e + 0.4)) {
+          doubt = false;
+          sure = true;
+          lastText = k;
+          since = performance.now();
+          return;
+        }
+      }
+      if (k === lastText) return;
+      if (moved(v) > 20) far = true;
+      // 見はじめたときにもう出ていた文は、いつ始まったのか分からないので、時刻合わせには使わない
+      const first = lastText === null;
+      lastText = k;
+      if (c) since = performance.now();
+      if (!c || (!c.fine && (first || performance.now() - sought < 1500))) return;
+      if (!hit) return;
+      // 同じ文が何度も出てくるときは、いまのずれにいちばん近いものを選ぶ
+      const d = hit.map((x) => x.s - c.s).sort((a, b) => Math.abs(a - off) - Math.abs(b - off))[0];
+      if (sure && Math.abs(d - off) > 1500) return;
+      if (!sure && hit.length > 1 && Math.abs(d - off) > 600) return;
+      marks.push(d);
+      if (marks.length > 7) marks.shift();
+      // 画面に字が出るのは、いつも本当の時刻より少しだけ遅い。近い値の中で、いちばん早かったものが正しい値に近い
+      const mid = [...marks].sort((a, b) => a - b)[marks.length >> 1];
+      const m = Math.max(...marks.filter((x) => Math.abs(x - mid) < 0.6));
+      const rough = c.fine ? 0.05 : 0.12;
+      if (!sure) {
+        // 短い相づちだけで決めない。長めの文か、2回つづけて同じずれのときに決める
+        const two = marks.length > 1 && Math.abs(marks[marks.length - 2] - d) < 0.5;
+        if (c.key.length < 12 && !two) return;
+        off = d;
+        marks = [d];
+        sure = true;
+        doubt = false;
+      } else if (Math.abs(d - off) > 1.5) {
+        // 大きく変わったときは、2回つづけて同じずれなら信じる
+        if (marks.length > 1 && Math.abs(marks[marks.length - 2] - d) < 0.5) {
+          off = d;
+          marks = [d];
+        }
+      } else if (Math.abs(m - off) > rough && Math.abs(m - off) < 1.5 && (c.fine || marks.length > 2)) off = m;
+    }
+    const lose = () => {
+      sure = false;
+      marks = [];
+      lastText = null;
+    };
+    // 元の字幕が出た瞬間をとらえる
+    const eye = new MutationObserver(() => now && !ad() && align(now.v));
+    function look() {
+      const e = q(part('captions-overlay')) || (q(part('captions-text')) || {}).parentElement || null;
+      if (e === watched) return;
+      eye.disconnect();
+      watched = e;
+      if (e) eye.observe(e, { childList: true, subtree: true, characterData: true });
+    }
+
+    const AD = part('ad-timer', 'ad-timer-ad-text', 'ad-timer-countdown', 'ad-timer-remaining-time', 'ad-timer-text', 'ad-resume-message', 'go-ad-free-button', 'skip-ad-button');
+    const ad = () => qa(AD).some(seen);
+
+    function step() {
+      const f = find();
+      if (!f) {
+        // 広告の前後や読み込み中は、少しのあいだ見えなくなる
+        if (now && ++gone > 14) now = null;
+        return;
+      }
+      gone = 0;
+      const key = f.r ? f.r.id : urlId() || 'pv';
+      if (!now || now.key !== key) {
+        now = { key, r: f.r, v: f.v };
+        ready = new Map();
+        index = new Map();
+        off = 0;
+        sure = false;
+        doubt = false;
+        far = false;
+        marks = [];
+        lastText = null;
+        since = 0;
+        lastT = f.v.currentTime;
+        lastAt = performance.now();
+      }
+      now.v = f.v;
+      now.r = f.r || now.r;
+      if (now.r && !now.r.list.length && !asked.has(key)) {
+        asked.add(key);
+        L.later('again', 15000, key).catch((e) => (L.why = String(e.message)));
+      }
+      look();
+      if (moved(f.v) > 20) far = true;
+      if (ad()) {
+        wasAd = true;
+        return;
+      }
+      if (now.r && near(f.v, now.r)) {
+        // 動画の長さが本編と同じ=広告が埋めこまれていない。はじめから時刻は合っている
+        if (!sure) {
+          off = zero(f.v);
+          sure = true;
+        }
+      } else if (wasAd || (far && sure)) {
+        // 広告のあとや、大きく移ったあとは、ずれが変わることがある。確かめられるまでは、サイトの字幕にまかせる
+        doubt = sure && !wasAd;
+        lose();
+      }
+      wasAd = false;
+      far = false;
+      align(f.v);
+    }
+
+    function get(t) {
+      if (!ready.has(t.url)) {
+        const r = now && now.r;
+        const p = L.text(t.url).then((s) => {
+          const cues = parse(s);
+          if (!cues.length) throw new Error('字幕の中身が空でした');
+          if (now && now.r === r) addIndex(cues);
+          return { cues };
+        });
+        ready.set(t.url, p);
+        p.catch(() => ready.delete(t.url));
+      }
+      return ready.get(t.url);
+    }
+
+    /* 声(吹替と原語)の切り替えは、プレーヤーの部品を押して行う */
+    const audioNow = () => {
+      const v = now && now.v;
+      const on = v && v.audioTracks ? [...v.audioTracks].find((x) => x.enabled) : null;
+      let saved = null;
+      try {
+        saved = JSON.parse(localStorage.getItem('websdk_previous_audio_track') || 'null');
+      } catch (e) {}
+      const xs = ((now && now.r && now.r.audio) || []).filter((a) => !/descr/i.test(a.sub + a.id));
+      const mine = saved && xs.find((a) => a.id === saved.id);
+      const lang = on ? on.language : mine ? mine.lang : '';
+      const hit = mine || xs.find((a) => lang && a.lang.toLowerCase().split('-')[0] === lang.toLowerCase().split('-')[0]) || xs.find((a) => now && a.id === now.r.def);
+      return xs.map((a) => ({ ...a, on: a === hit }));
+    };
+    async function setAudio(a) {
+      const opt = () => qa(part('audiotrackoption-container', 'audiotrackoption-text') + ',#' + SDK + 'audio-menu [role^="menuitem"],#' + SDK + 'audio-menu label').find((e) => text(e).startsWith(a.label));
+      if (!opt()) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+      const e = await until(opt, 2500);
+      const ok = e ? press(e) : false;
+      setTimeout(() => {
+        if (seen(q(part('audio-menu', 'subtitleandaudiomenu-container')))) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+      }, 400);
+      return ok;
+    }
+
+    const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
+    let page = null;
+    return {
+      key: 'prime',
+      name: 'プライム・ビデオ',
+      home: 'https://www.amazon.co.jp/gp/video/storefront',
+      id: () => (now ? now.key : ''),
+      video: () => (now ? now.v : null),
+      step,
+      ad,
+      modal: () => qa(part('are-you-still-watching-modal', 'pin-modal')).some(seen),
+      error() {
+        const e = qa(part('video-unavailable-error', 'player-stuck-streaming-delay-error', 'player-stuck-network-issue-error')).find(seen);
+        if (!e) return null;
+        const s = text((e.parentElement && e.parentElement.parentElement) || e);
+        return { code: (now && now.r && now.r.bad) || (/\b\d{4}\b/.exec(s) || [''])[0], text: s.slice(0, 240), tip: '帯の「更新」でだめなら、「設定と使い方」でプライムの入口を変えてみてください。' };
+      },
+      over: () => seen(q(part('recapslate-overlay'))),
+      css: '.' + SDK + 'captions-overlay,.' + SDK + 'captions-text,#' + SDK + 'captions-overlay{opacity:0!important}video::cue{color:transparent!important;background:transparent!important;text-shadow:none!important}video::-webkit-media-text-track-container{opacity:0!important}',
+      stage: () => null,
+      reset() {
+        page = null;
+      },
+      auto: () => (now ? true : null),
+      // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
+      orig() {
+        const xs = audioNow();
+        const has = (l) => xs.find((a) => lang0(a.lang) === l);
+        const on = xs.find((a) => a.on);
+        if (on && lang0(on.lang) !== 'ja') return on.lang;
+        const o = has('en') || xs.find((a) => lang0(a.lang) !== 'ja') || on;
+        return o ? o.lang : '';
+      },
+      tracks() {
+        const r = now && now.r;
+        if (!r || !r.list.length) return null;
+        const names = {};
+        return r.list.map((t) => {
+          let label = (t.label || root.FutaUI.names.long(t.lang)) + (t.cc && !/CC|SDH/.test(t.label) ? '[CC]' : '');
+          names[label] = (names[label] || 0) + 1;
+          if (names[label] > 1) label += ' ' + names[label];
+          return { id: t.lang + (t.cc ? '/cc' : '') + (names[label] > 1 ? names[label] : ''), lang: t.lang, label, cc: t.cc, auto: false, get: () => get(t) };
+        });
+      },
+      audio: () => audioNow().map((a) => ({ ...a, orig: false, set: () => setAudio(a) })),
+      title() {
+        const t = text(q(part('title-text')));
+        if (t) return { title: t, part: text(q(part('episode-info', 'subtitle-text'))) };
+        if (!page && now) page = L.ask('page', now.key) || L.ask('page', urlId());
+        if (page && page.title) return page;
+        const d = document.title.replace(/^Amazon\.co\.jp[:：]\s*/, '').replace(/\s*[|｜を].*$/, '').replace(/^Prime Video[:：]\s*/, '');
+        return { title: d, part: '' };
+      },
+      // ok が false のあいだは、こちらの字幕を出さず、サイトの字幕を見せておく
+      clock() {
+        const v = now && now.v;
+        const r = now && now.r;
+        return { off, dur: (r && r.len / 1000) || (v && v.duration) || 0, ok: sure, idle: since ? 0 : 1 };
+      },
+      // ずれが分からないまま長くたったとき(字幕が切ってあるなど)は、ずれ無しとみなす
+      assume() {
+        if (sure) return;
+        sure = true;
+        marks = [];
+      },
+      seek(t) {
+        const v = now && now.v;
+        if (!v) return;
+        sought = performance.now();
+        v.currentTime = Math.max(0, t - off);
+      },
+      play: () => now && now.v.play().catch(() => press(q(part('play-pause-button', 'playpause-button')))),
+      pause: () => now && now.v.pause(),
+      rate(r) {
+        if (now) now.v.playbackRate = r;
+      },
+      extra() {
+        const out = [];
+        const add = (e, label) => e && seen(e) && !out.some((x) => x.label === label) && out.push({ label, run: () => press(e) });
+        const s = q(part('skipelement-button'));
+        add(s, /あらすじ|recap/i.test(text(s)) ? 'あらすじを飛ばす' : 'イントロを飛ばす');
+        add(q(part('nextupcard-button', 'next-up-button')), '次の話へ');
+        add(q(part('watch-credits-button')), 'クレジットを見る');
+        return out;
+      },
+      leave() {
+        return press(q(part('close-player-button', 'playerclose-button') + ',.' + SDK + 'closebutton-wrapper button')) ? 'done' : 'back';
+      },
+      diag() {
+        const v = now && now.v;
+        const r = now && now.r;
+        return { 作品: now && now.key, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
+      },
+    };
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+/* view.js */
+// 起動部: どのサービスでも同じ流れで「見る画面」を開け閉めする。
+//   本編の再生が始まる → 画面を開いて横向きに → 字幕の一覧から2つ選んで出す → 広告や確認の窓のあいだは引っ込む → 終わったら閉じる
+// 毎回押すものは無い。サービスごとの違いは src/sites/*.js にだけ書く。
+(function (root) {
+  'use strict';
+  if (window.top !== window || root.FutaView) return;
+  const H = location.hostname;
+  const KEY = /(^|\.)youtube\.com$/.test(H) ? 'youtube' : /(^|\.)netflix\.com$/.test(H) ? 'netflix' : /(^|\.)(primevideo\.com|amazon\.(com|co\.[a-z]+|[a-z]{2}))$/.test(H) ? 'prime' : '';
+  if (!KEY) return;
+  const C = root.FutaCore;
+  const K = root.FutaKit;
+  const base = root.FutaUI.names.base;
+  const now = () => performance.now();
+
+  // アプリとの受け口(この世界からだけ見える。サイトの側からは触れない)
+  const port = root.FUTA_NATIVE || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futa);
+  const native = (name, body) => (port ? Promise.resolve(port.postMessage({ name, body: body === undefined ? null : body })) : Promise.reject(new Error('アプリの外です')));
+  const tell = (name, body) => void native(name, body).catch(() => {});
+
+  const L = root.FutaLink(native);
+  const S = root.FutaSites[KEY](L);
+  L.hello();
+
+  /* ---------- うまくいかないときの記録(アプリが、直すときに見られる所へ残す) ---------- */
+
+  let bad = null; // サイトのエラー { code, text, tip }
+  const told = new Set(); // 同じことは1回だけ。1つのページで8つまで
+  const plainData = (o) => JSON.parse(JSON.stringify(o)); // 数でない物などを、送れる形に直す
+  function note(kind, more) {
+    const key = kind + '|' + ((more && more.code) || '') + '|' + (cur && kind !== '見られた' ? cur.id : '');
+    if (told.size >= 8 || told.has(key)) return;
+    told.add(key);
+    diag()
+      .catch(() => ({}))
+      .then((d) => tell('log', plainData({ kind, service: KEY, ...more, ...d })));
+  }
+
+  /* ---------- 画面いっぱいにする見た目 ---------- */
+
+  const FULL = `
+html.futa-on, html.futa-on body { overflow: hidden !important; overscroll-behavior: none !important; }
+html.futa-full body { visibility: hidden !important; }
+html.futa-full .futa-stage { visibility: visible !important; position: fixed !important; inset: 0 !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; transform: none !important; border-radius: 0 !important; background: #000 !important; z-index: 2147483000 !important; }
+html.futa-full .futa-stage .html5-video-container, html.futa-full .futa-stage video { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; left: 0 !important; top: 0 !important; margin: 0 !important; transform: none !important; object-fit: contain !important; border-radius: 0 !important; }
+html.futa-full .futa-up { transform: none !important; translate: none !important; scale: none !important; rotate: none !important; filter: none !important; backdrop-filter: none !important; perspective: none !important; contain: none !important; container-type: normal !important; content-visibility: visible !important; will-change: auto !important; clip-path: none !important; mask: none !important; overflow: visible !important; opacity: 1 !important; }
+`;
+  const hideCss = S.css.replace(/(^|[,}])([^{},@]+)/g, (m, a, b) => a + 'html.futa-hide ' + b.trim());
+  function addCss() {
+    if (document.getElementById('futa-css')) return;
+    const s = document.createElement('style');
+    s.id = 'futa-css';
+    s.textContent = FULL + hideCss;
+    (document.head || document.documentElement).append(s);
+  }
+  const cls = (n, v) => document.documentElement && document.documentElement.classList.toggle(n, v);
+
+  let staged = null;
+  function stage(v) {
+    const e = v ? S.stage() : null;
+    if (staged && staged !== e) {
+      staged.classList.remove('futa-stage');
+      K.qa('.futa-up').forEach((x) => x.classList.remove('futa-up'));
+      staged = null;
+    }
+    if (e) {
+      if (!e.classList.contains('futa-stage')) e.classList.add('futa-stage');
+      for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (!p.classList.contains('futa-up')) p.classList.add('futa-up');
+      staged = e;
+    }
+    cls('futa-full', !!e);
+  }
+
+  /* ---------- 浮いた小さなボタン(自動で開かなかったとき・いったん閉じたとき) ---------- */
+
+  let chipEl = null;
+  function chip(show) {
+    if (!show) {
+      if (chipEl) chipEl.style.display = 'none';
+      return;
+    }
+    if (!chipEl) {
+      chipEl = document.createElement('futa-chip');
+      const sh = chipEl.attachShadow({ mode: 'open' });
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = '字幕の画面へ';
+      b.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 20px;border-radius:23px;background:rgba(255,255,255,.96);color:#141414;font:700 15px/46px -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;box-shadow:0 3px 16px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent';
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (cur) {
+          cur.off = false;
+          cur.want = true;
+          beat();
+        }
+      });
+      sh.append(b);
+      chipEl.style.cssText = 'all:initial;position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom));z-index:2147483646;';
+    }
+    chipEl.style.display = 'block';
+    if (!chipEl.isConnected && document.body) document.body.append(chipEl);
+    fit();
+  }
+
+  /* ---------- 画面の大きさ ---------- */
+
+  let geo = null; // アプリから届く、画面の大きさと切り欠き { w, h, l, r, t, b }(ポイント)
+  function fit() {
+    const z = geo && geo.w ? window.innerWidth / geo.w : 1;
+    const zz = Math.abs(z - 1) < 0.02 || !isFinite(z) ? 1 : Math.round(z * 1000) / 1000;
+    if (cur && cur.ui) cur.ui.fit({ ...(geo || {}), z: zz });
+    if (chipEl) chipEl.style.zoom = zz;
+  }
+  window.addEventListener('resize', () => setTimeout(fit, 60));
+
+  // 端末の全画面プレーヤーに持っていかれたら、すぐこの画面に戻す(あちらでは字幕を重ねられない)
+  const tamed = new WeakSet();
+  function home(v) {
+    if (!v || !v.webkitDisplayingFullscreen) return;
+    try {
+      v.webkitExitFullscreen();
+    } catch (e) {}
+    setTimeout(() => cur && cur.ui && v.paused && S.play(), 500);
+  }
+  function tame(v) {
+    if (tamed.has(v)) return;
+    tamed.add(v);
+    v.addEventListener('webkitbeginfullscreen', () => cur && cur.ui && setTimeout(home, 60, v));
+  }
+
+  /* ---------- 覚えておくこと ---------- */
+
+  let prefs = null;
+  let picks = { t: {}, o: {} }; // t=作品ごと、o=もとの言葉ごとに、本人が選んだ字幕
+  let has = new Set();
+  const workKey = (c) => KEY + ':' + ((KEY !== 'youtube' && S.title().title) || c.id);
+  const mine = (c) => ({ ...(picks.o[base(S.orig())] || {}), ...(picks.t[workKey(c)] || {}) });
+  function remember(c, more) {
+    const k = workKey(c);
+    const t = { ...(picks.t[k] || {}), ...more, at: Date.now() };
+    picks.t[k] = t;
+    const ks = Object.keys(picks.t);
+    if (ks.length > 200) ks.sort((a, b) => picks.t[a].at - picks.t[b].at).slice(0, ks.length - 200).forEach((x) => delete picks.t[x]);
+    const o = base(S.orig());
+    if (o && (more.a !== undefined || more.b !== undefined)) picks.o[o] = { ...(picks.o[o] || {}), ...(more.a !== undefined ? { a: { lang: more.a.lang } } : {}), ...(more.b !== undefined ? { b: more.b ? { lang: more.b.lang } : 0 } : {}) };
+    tell('keep', { name: 'picks', value: picks });
+  }
+
+  /* ---------- いまの作品 ---------- */
+
+  let cur = null;
+  let door = 1; // 見る画面に入ったときの、履歴の長さ
+  let vid = null;
+  let k = { off: 0, dur: 0 };
+  let why = ''; // 引っ込む理由
+  let rate = 1;
+  let rateAt = 0;
+  let rateTry = 0;
+
+  const fresh = (id) => ({ id, born: now(), ui: null, a: null, b: null, off: false, want: false, turn: { a: 0, b: 0 }, shift: 0, lost: 0, shown: null, saveAt: 0, voiced: false, loaded: false });
+
+  const adapter = (c) => ({
+    time: () => (vid ? vid.currentTime + k.off + c.shift : 0),
+    duration: () => k.dur || 0,
+    playing: () => !!vid && !vid.paused && !vid.ended,
+    play: () => S.play(),
+    pause: () => S.pause(),
+    seek: (t) => S.seek(Math.max(0, t - c.shift)),
+    rate(r) {
+      rate = r;
+      rateAt = now();
+      rateTry = 0;
+      S.rate(r);
+    },
+    ad: () => why,
+    title: () => ({ service: S.name, video: c.id, url: pageUrl(c), ...S.title() }),
+    extra: () => S.extra(),
+    shift(d) {
+      if (d === undefined) return c.shift;
+      c.shift = d ? Math.max(-20, Math.min(20, Math.round((c.shift + d) * 10) / 10)) : 0;
+      remember(c, { shift: c.shift });
+      return c.shift;
+    },
+  });
+  const pageUrl = (c) => location.origin + location.pathname + (KEY === 'youtube' ? '?v=' + c.id : '');
+
+  const envOf = (c) => ({
+    prefs: () => prefs,
+    savePrefs(p) {
+      prefs = p;
+      tell('keep', { name: 'prefs', value: p });
+    },
+    dict: (word, lang) => (has.has('dict') ? native('dict', { word, lang, forms: C.lemmas(word) }) : null),
+    explain: (x) => native('cloud', { action: 'explain', ...x }).catch((e) => Promise.reject(plain(e))),
+    save: (x) => native('cloud', { action: 'save', ...x }).catch((e) => Promise.reject(plain(e))),
+    unsave: (id) => native('cloud', { action: 'unsave', id }).catch((e) => Promise.reject(plain(e))),
+    native: (n, b) => tell(n, b),
+    has: (n) => has.has(n),
+    leave: () => leave(c),
+    pick(w, t) {
+      remember(c, { [w]: t ? { id: t.id, lang: t.lang } : 0 });
+      if (!t) {
+        c.turn[w]++;
+        c[w] = null;
+        show(c);
+      } else fetchOne(c, w, [t]);
+    },
+    audio(a) {
+      remember(c, { voice: 1 });
+      Promise.resolve(a.set()).then(() => setTimeout(() => c === cur && c.ui && c.ui.setInfo({ audio: S.audio() }), 900));
+    },
+    rest: () => hide(c),
+    again: () => show(c, true),
+  });
+  // アプリや裏側から返った失敗の文を、そのまま読める形に
+  function plain(e) {
+    const m = String((e && e.message) || e || '').replace(/^Error:\s*/, '');
+    return new Error(/[ぁ-ん一-龠]/.test(m) ? m : 'いまはつながりません');
+  }
+
+  /* ---------- 字幕を出す ---------- */
+
+  // サイトの字幕を隠すのは、こちらの字幕が出ているあいだだけ
+  function hide(c) {
+    cls('futa-hide', !!(c.ui && c.ui.on && (c.a || c.b) && k.ok !== false && !c.ui.now.rest));
+  }
+  function show(c, force) {
+    if (!c.ui) return;
+    const ok = k.ok !== false;
+    const key = [ok, c.a && c.a.id, c.b && c.b.id, c.a && c.a.cues.length, c.b && c.b.id !== 'yaku' && c.b.cues.length].join('|');
+    if (!force && key === c.shown) return hide(c);
+    c.shown = key;
+    const list = (S.tracks() || []).map((t) => t);
+    c.ui.setSubs(ok ? c.a : null, ok ? c.b : null, { list, audio: S.audio() });
+    hide(c);
+  }
+
+  // 候補を順にためし、取れたものを段に入れる
+  async function fetchOne(c, w, cands) {
+    const my = ++c.turn[w];
+    let err = null;
+    for (const t of cands.slice(0, 3)) {
+      try {
+        const r = await t.get();
+        if (c !== cur || my !== c.turn[w]) return false;
+        c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
+        show(c);
+        if (w === 'a') needJa(c);
+        return true;
+      } catch (e) {
+        err = e;
+        L.why = t.label + ': ' + ((e && e.message) || e);
+        if (c !== cur || my !== c.turn[w]) return false;
+      }
+    }
+    if (err) {
+      note('字幕を取れない', { code: w, text: L.why });
+      if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+    }
+    return false;
+  }
+
+  async function load(c) {
+    const list = await K.until(() => (c !== cur || !c.ui ? 'x' : S.tracks()), 40000, 300);
+    if (list === 'x') return;
+    if (!list) {
+      note('字幕の一覧が来ない');
+      if (c.ui) c.ui.toast('字幕の一覧が届きませんでした。サイトの字幕のままにします', 3500);
+      return;
+    }
+    if (c.loaded) return;
+    c.loaded = true;
+    await voice(c);
+    if (c !== cur || !c.ui) return;
+    const m = mine(c);
+    c.shift = m.shift || 0;
+    const p = C.choose(S.tracks() || list, S.orig(), m);
+    c.noJa = !p.b.length && m.b !== 0;
+    c.ui.setInfo({ list: S.tracks() || list, audio: S.audio() });
+    const a = p.a.length ? fetchOne(c, 'a', p.a) : null;
+    const b = p.b.length ? fetchOne(c, 'b', p.b) : null;
+    const [ra, rb] = await Promise.all([a, b]);
+    if (c !== cur || !c.ui) return;
+    if (!ra && !rb && !p.a.length && !p.b.length) c.ui.toast('この作品には、英語と日本語の字幕がありません', 3200);
+    else if (ra && rb === false) {
+      c.noJa = true;
+      needJa(c);
+    }
+    if (ra) setTimeout(() => c === cur && c.ui && vid && !vid.paused && note('見られた'), 6000);
+  }
+
+  // 吹替になっていたら、もとの声に1回だけ戻す(本人が声を選んだ作品では何もしない)
+  async function voice(c) {
+    if (c.voiced) return;
+    c.voiced = true;
+    if (mine(c).voice) return;
+    const xs = S.audio();
+    const on = xs.find((a) => a.on);
+    if (!on || base(on.lang) !== 'ja') return;
+    const o = base(S.orig());
+    const to = xs.find((a) => a.orig) || xs.find((a) => base(a.lang) === o && o !== 'ja');
+    if (!to || to === on || base(to.lang) === 'ja') return;
+    if (await Promise.resolve(to.set()).catch(() => false)) {
+      if (c.ui) c.ui.toast('もとの声(' + root.FutaUI.names.long(to.lang) + ')に切り替えました', 2200);
+      await K.sleep(700);
+    }
+  }
+
+  /* ---------- 日本語の字幕が無いとき ---------- */
+
+  // まず粗い訳(YouTube の自動翻訳)を出し、流れをふまえた AI の訳ができた所から入れ替えていく
+  function needJa(c) {
+    if (!c.noJa || !c.a || base(c.a.lang) === 'ja' || (c.yaku && c.yaku.of === c.a)) return;
+    const src = c.a;
+    const Y = { of: src, units: C.units(src.cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
+    c.yaku = Y;
+    Y.ja = Y.units.map(() => '');
+    if (src.rough) src.rough().then((r) => {
+      Y.rough = r.cues;
+      paintJa(c);
+    }, (e) => (L.why = '自動翻訳: ' + e.message));
+    moreJa(c);
+  }
+  function paintJa(c) {
+    const Y = c.yaku;
+    if (c !== cur || !c.ui || Y.of !== c.a) return;
+    const good = Y.units.map((u, i) => (Y.ja[i] ? { s: u.s, e: u.e, t: Y.ja[i] } : null)).filter(Boolean);
+    let j = 0;
+    const rest = Y.rough.filter((r) => {
+      while (j < good.length && good[j].e <= r.s) j++;
+      const g = good[j];
+      return !(g && Math.min(g.e, r.e) - Math.max(g.s, r.s) > 0.15 * (r.e - r.s));
+    });
+    c.b = { id: 'yaku', lang: 'ja', label: '日本語(自動の訳)', cues: [...good, ...rest].sort((a, b) => a.s - b.s), sfx: false };
+    if (k.ok === false) return;
+    if (c.shown && c.shown.includes('|yaku|')) c.ui.patch(c.b);
+    else show(c);
+  }
+  // 見ている所の少し先まで、まとめて訳を頼む
+  async function moreJa(c) {
+    const Y = c.yaku;
+    if (!Y || Y.busy || Y.fail >= 3 || Y.of !== c.a || now() < Y.wait) return;
+    const t = vid ? vid.currentTime + k.off : 0;
+    const from = Math.max(0, Y.units.findIndex((u) => u.e > t - 1));
+    let i = from;
+    while (i < Y.units.length && Y.ja[i]) i++;
+    if (i >= Y.units.length || Y.units[i].s > t + 150) return;
+    const n = i === from ? 14 : 40; // はじめと、飛んだ直後は、少なく頼んで早く出す
+    const idx = [];
+    for (let j = i; j < Y.units.length && idx.length < n; j++) if (!Y.ja[j]) idx.push(j);
+    const say = (u) => Y.of.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
+    Y.busy = true;
+    try {
+      const r = await native('cloud', { action: 'yaku', lang: base(Y.of.lang), title: S.title().title, lines: idx.map((j) => say(Y.units[j])), before: Y.units.slice(Math.max(0, i - 5), i).map(say) });
+      for (const x of (r && r.items) || []) if (idx[x.i] !== undefined && x.ja) Y.ja[idx[x.i]] = x.ja;
+      if (r && r.items && r.items.length) Y.fail = 0;
+      else throw new Error((r && r.error) || '訳が空でした');
+      // 返ってこなかった行を、何度も頼みつづけない
+      for (const j of idx) if (!Y.ja[j]) Y.ja[j] = '\u200b';
+      paintJa(c);
+    } catch (e) {
+      Y.fail++;
+      Y.wait = now() + 8000 * Y.fail;
+      L.why = '訳: ' + ((e && e.message) || e);
+      if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast('日本語の字幕が無い作品です。' + plain(e).message, 3200);
+    } finally {
+      Y.busy = false;
+    }
+  }
+
+  /* ---------- 開け閉め ---------- */
+
+  function open(c) {
+    chip(false);
+    addCss();
+    cls('futa-on', true);
+    stage(true);
+    tell('screen', { on: true });
+    rate = (prefs && prefs.rate) || 1;
+    rateTry = 0;
+    k = S.clock();
+    c.ui = root.FutaUI(adapter(c), envOf(c));
+    c.ui.open();
+    fit();
+    home(vid);
+    if (S.sound && !c.heard) c.heard = !!S.sound() || true;
+    c.shown = null;
+    if (c.a || c.b) show(c, true);
+    else load(c);
+  }
+  function close(c) {
+    if (!c || !c.ui) return;
+    save(c, true);
+    const ui = c.ui;
+    c.ui = null;
+    ui.destroy();
+    stage(false);
+    cls('futa-on', false);
+    cls('futa-hide', false);
+    if (vid && rate !== 1) S.rate(1);
+    tell('screen', { on: false });
+  }
+  function leave(c) {
+    const how = S.leave();
+    if (how === 'stay') {
+      c.off = true;
+      c.want = false;
+      close(c);
+      chip(true);
+      return;
+    }
+    c.off = true;
+    close(c);
+    if (how !== 'back') return;
+    S.pause();
+    // 何話つづけて見ていても、入る前のページまで戻る
+    const n = Math.max(1, history.length - door + 1);
+    if (history.length > n) history.go(-n);
+    else location.assign(S.home);
+    setTimeout(() => S.id() && location.assign(S.home), 1500);
+  }
+
+  // どこまで見たかを、アプリに覚えてもらう
+  function save(c, force) {
+    if (!vid || !k.dur || k.dur === Infinity || k.ok === false || why) return;
+    const t = vid.currentTime + k.off;
+    if (t < 20 || (!force && now() - c.saveAt < 15000)) return;
+    c.saveAt = now();
+    tell('watch', { service: KEY, video: c.id, ...S.title(), url: pageUrl(c), t: Math.round(t), dur: Math.round(k.dur) });
+  }
+
+  let beats = 0;
+  function beat() {
+    try {
+      S.step();
+      beats++;
+      bad = S.error() || null;
+      if (bad) note('サイトのエラー', { code: bad.code, text: bad.text });
+      const id = S.id();
+      if ((cur ? cur.id : '') !== id) {
+        if (!cur) door = history.length;
+        close(cur);
+        chip(false);
+        S.reset(id);
+        cur = id ? fresh(id) : null;
+        k = { off: 0, dur: 0 };
+        why = '';
+        S.step();
+      }
+      if (!cur) return;
+      vid = S.video();
+      if (vid) tame(vid);
+      const ad = S.ad();
+      if (!cur.ui) return maybe(cur, ad);
+      const c = cur;
+      if (!vid) {
+        if (++c.lost > 10) close(c);
+        return;
+      }
+      c.lost = 0;
+      const was = why;
+      why = ad ? 'ad' : bad ? 'err' : S.modal() ? 'ask' : S.over && S.over() ? 'end' : '';
+      if (why !== was) {
+        if (why === 'ad' && rate !== 1) S.rate(1); // 広告は、ふつうの速さで流す
+        c.ui.tick();
+        hide(c);
+      }
+      addCss(); // サイトが頭の部分を書き直しても、付け直す
+      if (S.stage()) stage(true);
+      const inFull = document.fullscreenElement || document.webkitFullscreenElement;
+      const place = inFull || document.body;
+      if (place && c.ui.host.parentNode !== place) place.append(c.ui.host);
+      if (why) return;
+      k = S.clock();
+      if (k.ok === false) {
+        // 時刻のずれが分かるまでは、サイトの字幕を見せておく。画面に字幕が出ないままなら、ずれ無しとみなす
+        c.blind = c.blind || now();
+        if (k.idle && (c.a || c.b) && now() - c.blind > 25000 && S.assume) {
+          note('ずれが分からない');
+          S.assume();
+        }
+      } else c.blind = 0;
+      show(c);
+      // サイトに速さを戻されたら、付け直す
+      if (Math.abs(vid.playbackRate - rate) > 0.01 && now() - rateAt > 700 && rateTry < 12) {
+        rateAt = now();
+        rateTry++;
+        S.rate(rate);
+      }
+      if (beats % 8 === 0) c.ui.setTitle();
+      if (c.yaku) moreJa(c);
+      if (!vid.paused) save(c, false);
+    } catch (e) {
+      L.why = '見張り: ' + ((e && e.stack) || e);
+      note('台本の失敗', { text: L.why.slice(0, 500) });
+    }
+  }
+  // 自動で開くか、ふつうに見てもらうか
+  function maybe(c, ad) {
+    const live = vid && !ad && vid.readyState >= 2 && (!vid.paused || vid.currentTime > 0.05);
+    if (c.want) {
+      if (vid && !ad) {
+        c.want = false;
+        open(c);
+      }
+      return;
+    }
+    if (c.off) return chip(!!vid);
+    if (!live) {
+      if (!ad && now() - c.born > 40000) note(vid ? '再生が始まらない' : '動画が見つからない');
+      return;
+    }
+    const au = S.auto();
+    if (au === null) {
+      if (now() - c.born < 9000) return;
+      note('作品の説明が来ない');
+    }
+    if (au) open(c);
+    else {
+      c.off = true;
+      if (S.tracks() && S.tracks().length) chip(true);
+      else c.off = 'none';
+    }
+  }
+
+  /* ---------- 診断(アプリの「しらべる」から呼ばれる) ---------- */
+
+  async function diag() {
+    const c = cur;
+    const v = vid;
+    const t = (x) => (x ? x.label + ' ' + x.cues.length + '行' : 'なし');
+    return {
+      サービス: S.name,
+      ページ: location.hostname + location.pathname.replace(/[A-Z0-9]{10,}|\d{5,}/gi, '…'),
+      見る画面: !!(c && c.ui),
+      動画: v ? { 元: (v.currentSrc || (v.srcObject ? 'srcObject' : '')).slice(0, 12), 長さ: Math.round(v.duration || 0), 大きさ: v.videoWidth + '×' + v.videoHeight, 状態: v.readyState + (v.paused ? ' 停止' : ' 再生') + (v.error ? ' エラー' + v.error.code : '') } : 'なし',
+      上の段: t(c && c.a),
+      下の段: t(c && c.b),
+      つなぎ役: S.diag(),
+      部品: await L.later('probe', 5000).catch((e) => String(e.message)),
+      最後の失敗: L.why || 'なし',
+    };
+  }
+
+  // 「しらべる」で見せる文。はじめに分かりやすく、下に細かい中身
+  async function report() {
+    const d = plainData(await diag());
+    const c = cur;
+    const parts = [c && c.a, c && c.b].filter(Boolean).map((x) => x.label);
+    let head;
+    if (bad) head = 'サイト側のエラーで止まっています' + (bad.code ? '(' + bad.code + ')' : '') + '。' + (bad.tip || '');
+    else if (!c) head = '作品を見る画面ではないようです。作品を再生してから押すと、くわしく分かります。';
+    else if (!c.ui) head = c.off === 'none' ? 'この動画には字幕がありません。' : c.off ? '字幕の画面は閉じています。「字幕の画面へ」を押すと開きます。' : '再生が始まるのを待っています。';
+    else if (parts.length > 1) head = '字幕は2つともそろっています(' + parts.join('・') + ')。';
+    else head = (parts.length ? parts[0] + 'の字幕だけ出ています。' : '字幕をまだ受け取れていません。') + (L.why ? '(' + L.why.slice(0, 120) + ')' : '');
+    const lines = [];
+    const walk = (o, pad) => {
+      for (const [n, v] of Object.entries(o)) {
+        if (v && typeof v === 'object') {
+          lines.push(pad + n);
+          walk(v, pad + '　');
+        } else lines.push(pad + n + ': ' + (v === true ? 'はい' : v === false ? 'いいえ' : v === null || v === '' ? '-' : v));
+      }
+    };
+    walk(d, '');
+    return { text: head + '\n\n' + lines.join('\n'), data: { service: KEY, 見立て: head, ...d } };
+  }
+
+  root.FutaView = {
+    frame(g) {
+      geo = g;
+      fit();
+    },
+    diag,
+    report,
+    beat,
+    site: S,
+    link: L,
+    close: () => close(cur),
+    leave: () => cur && leave(cur),
+    get cur() {
+      return cur;
+    },
+  };
+
+  Promise.resolve(native('start', { service: KEY }))
+    .catch(() => null)
+    .then((s) => {
+      s = s || {};
+      prefs = s.prefs || null;
+      if (s.picks && s.picks.t) picks = { t: s.picks.t || {}, o: s.picks.o || {} };
+      has = new Set(s.has || []);
+      if (s.frame) geo = s.frame;
+      const go = () => {
+        if (!document.documentElement) return setTimeout(go, 20);
+        beat();
+        setInterval(beat, 250);
+      };
+      go();
+      // 画面を離れるときも、どこまで見たかを残す
+      window.addEventListener('pagehide', () => cur && cur.ui && save(cur, true));
+    });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

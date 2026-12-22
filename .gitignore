@@ -1,0 +1,6 @@
+.devdata/
+__pycache__/
+ios/build/
+ios/out/
+ios/*.xcodeproj/
+ios/App/Info.plist

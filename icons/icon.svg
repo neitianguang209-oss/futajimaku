@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- futajimaku: 手描き線画(生成りの地に、ゆらいだ墨の線) -->
+  <defs>
+    <filter id="wob" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".012" numOctaves="2" seed="3"/>
+      <feDisplacementMap in="SourceGraphic" scale="16" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="wob2" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency=".02" numOctaves="2" seed="11"/>
+      <feDisplacementMap in="SourceGraphic" scale="12" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="#faf7f1"/>
+  <g stroke-linecap="round" stroke-linejoin="round" transform="translate(512 512) scale(.86) translate(-512 -512)">
+    <g filter="url(#wob)"><g>
+      <g fill="#faf7f1" stroke="#7b706a" stroke-width="26"><g transform="translate(212,376) rotate(-12)"><rect x="0" y="-108" width="600" height="100" rx="26"/></g></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><g transform="translate(212,376) rotate(-12)"><path d="M130 -104 L86 -12 M260 -104 L216 -12 M390 -104 L346 -12 M520 -104 L476 -12"/></g></g>
+      <g fill="#faf7f1" stroke="#7b706a" stroke-width="26"><rect x="206" y="390" width="612" height="432" rx="56"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M266 584 L334 448 L402 584 M292 536 H376" stroke-width="26"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M478 520 H752" stroke-width="28"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><g transform="translate(258,624) scale(1.52)"><path d="M10 20 Q48 23 88 15 M42 0 Q34 50 52 94 M74 34 Q63 78 33 91 Q8 99 8 78 Q9 54 45 47 Q90 39 94 66 Q94 90 66 98" stroke-width="15"/></g></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M478 706 H680" stroke-width="28"/></g>
+    </g></g>
+    <g filter="url(#wob2)" opacity=".35" style="mix-blend-mode:multiply"><g>
+      <g fill="#faf7f1" stroke="#7b706a" stroke-width="26"><g transform="translate(212,376) rotate(-12)"><rect x="0" y="-108" width="600" height="100" rx="26"/></g></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><g transform="translate(212,376) rotate(-12)"><path d="M130 -104 L86 -12 M260 -104 L216 -12 M390 -104 L346 -12 M520 -104 L476 -12"/></g></g>
+      <g fill="#faf7f1" stroke="#7b706a" stroke-width="26"><rect x="206" y="390" width="612" height="432" rx="56"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M266 584 L334 448 L402 584 M292 536 H376" stroke-width="26"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M478 520 H752" stroke-width="28"/></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><g transform="translate(258,624) scale(1.52)"><path d="M10 20 Q48 23 88 15 M42 0 Q34 50 52 94 M74 34 Q63 78 33 91 Q8 99 8 78 Q9 54 45 47 Q90 39 94 66 Q94 90 66 98" stroke-width="15"/></g></g>
+      <g fill="none" stroke="#7b706a" stroke-width="20"><path d="M478 706 H680" stroke-width="28"/></g>
+    </g></g>
+  </g>
+</svg>

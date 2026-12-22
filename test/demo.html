@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>見る画面の見本</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  /* にせの動画(16:9)。明るい絵の上でも字が読めるかを見る */
+  #v { position: fixed; inset: 0; margin: auto; aspect-ratio: 16 / 9; height: 100%; max-width: 100%;
+    background: linear-gradient(#8fc3ea 0 45%, #d9e7ee 45% 60%, #e8dcc0 60% 78%, #f6f3ea 78%); }
+  #v::after { content: ''; position: absolute; left: 30%; bottom: 12%; width: 22%; height: 52%; background: #5a6b7a; border-radius: 45% 45% 8% 8%; }
+</style>
+</head>
+<body>
+<div id="v"></div>
+<script src="../src/core.js"></script>
+<script src="../src/ui.js"></script>
+<script>
+  // 会話は、この見本のために書いたもの
+  const EN = `WEBVTT
+
+00:00:01.000 --> 00:00:03.200
+[door creaks]
+Did you leave the kitchen light on again?
+
+00:00:03.400 --> 00:00:05.000
+- I thought it was you.
+- It wasn't me.
+
+00:00:06.000 --> 00:00:08.600
+You know, I've been meaning to tell you
+something for a while,
+
+00:00:08.700 --> 00:00:11.000
+but I never figured out how to bring it up.
+
+00:00:12.000 --> 00:00:14.000
+Then just spit it out.
+
+00:00:15.000 --> 00:00:18.500
+I'm thinking about giving up the shop and moving back to my grandmother's town by the sea.
+
+00:00:20.000 --> 00:00:21.200
+Are you serious?
+`;
+  const JA = `WEBVTT
+
+00:00:00.900 --> 00:00:03.300
+また台所の電気
+つけっぱなし？
+
+00:00:03.300 --> 00:00:05.100
+－ 君かと思った
+－ 私じゃない
+
+00:00:06.000 --> 00:00:09.800
+前から言おうと思ってたことが
+あるんだけど
+
+00:00:09.900 --> 00:00:11.200
+切り出せなくて
+
+00:00:12.100 --> 00:00:14.000
+いいから言って
+
+00:00:15.000 --> 00:00:16.700
+店をたたんで
+
+00:00:16.800 --> 00:00:18.600
+祖母のいた海辺の町に
+帰ろうと思う
+
+00:00:20.000 --> 00:00:21.300
+本気？
+`;
+  const q = new URLSearchParams(location.search);
+  let t = +(q.get('t') || 0.5);
+  let playing = q.get('play') !== '0';
+  let rate = 1;
+  let at = performance.now();
+  setInterval(() => {
+    const n = performance.now();
+    if (playing) t = Math.min(40, t + ((n - at) / 1000) * rate);
+    at = n;
+  }, 30);
+  window.__ad = false;
+  window.__log = [];
+  const ad = {
+    time: () => t,
+    duration: () => 40,
+    playing: () => playing,
+    play: () => ((playing = true), __log.push('play')),
+    pause: () => ((playing = false), __log.push('pause')),
+    seek: (s) => ((t = s), __log.push('seek ' + s.toFixed(2))),
+    rate: (r) => ((rate = r), __log.push('rate ' + r)),
+    ad: () => window.__ad,
+    title: () => ({ service: 'demo', video: 'demo1', title: '海辺の町へ', part: '第3話 言えなかったこと', url: 'https://example.com/' }),
+    extra: () => (q.get('extra') ? [{ label: 'イントロを飛ばす', run: () => __log.push('intro') }] : []),
+  };
+  let prefs = JSON.parse(q.get('p') || '{}');
+  const env = {
+    prefs: () => prefs,
+    savePrefs: (p) => (prefs = p),
+    dict: async (w) => ({ word: FutaCore.lemmas(w)[1] || w, mean: { again: 'もう一度、また', meaning: '意味', giving: '与える' }[w] || '(見本の意味)…を理解する、解決する' }),
+    explain: (x) => new Promise((ok) => setTimeout(() => ok({ word: /up/.test(x.word) ? 'bring up' : x.word, mean: '(話を)切り出す', note: '言いにくい話題を口に出すときの言い方。' }), 700)),
+    save: async (x) => (__log.push('save ' + JSON.stringify(x)), { id: '1' }),
+    unsave: async () => __log.push('unsave'),
+    native: (n) => __log.push('native ' + n),
+    has: () => true,
+    leave: () => __log.push('leave'),
+    pick: (s, x) => __log.push('pick ' + s + ' ' + (x && x.label)),
+    audio: (x) => __log.push('audio ' + x.label),
+  };
+  const ui = FutaUI(ad, env);
+  const a = { id: 'en', lang: 'en', label: '英語(音の説明つき)', cues: FutaCore.parseVtt(EN) };
+  const b = { id: 'ja', lang: 'ja', label: '日本語', cues: FutaCore.parseVtt(JA) };
+  ui.setSubs(a, b, { list: [a, b, { id: 'ko', lang: 'ko', label: '韓国語' }], audio: [{ label: '英語', on: true }, { label: '日本語' }] });
+  ui.open();
+  window.ui = ui;
+  // ?do=word:leave,word:the / mode:a / peek / set / list / hide … 開いた直後に、その状態にして写真を撮る
+  const root = ui.host.shadowRoot;
+  const btn = (l) => [...root.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === l);
+  for (const x of (q.get('do') || '').split(',').filter(Boolean)) {
+    const [k, v] = x.split(':');
+    if (k === 'word') [...root.querySelectorAll('.w')].find((w) => w.textContent === v).click();
+    if (k === 'btn') btn(v).click();
+    if (k === 'hide') root.querySelector('.wrap').classList.remove('bars');
+  }
+</script>
+</body>
+</html>
