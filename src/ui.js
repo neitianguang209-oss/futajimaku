@@ -194,7 +194,7 @@ svg .f { fill: currentColor; }
 .card.on { display: block; animation: up .16s ease; }
 @keyframes up { from { transform: translate(-50%, 10px); } }
 .card .hd { display: flex; align-items: center; gap: 2px; }
-.card .hd h3 { all: unset; flex: 1; min-width: 0; font-size: 20px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.card .hd h3 { all: unset; touch-action: manipulation; flex: 1; min-width: 0; font-size: 20px; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
 .card .hd h3 small { font-size: 12px; font-weight: 500; opacity: .66; margin-left: 8px; }
 .card p { margin: 3px 0 0; font-size: 15.5px; line-height: 1.5; font-weight: 600; }
 .card p.q { font-weight: 500; font-size: 13.5px; opacity: .78; }
@@ -215,7 +215,7 @@ svg .f { fill: currentColor; }
 .panel .body { flex: 1; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(var(--b) + 14px); }
 .set { padding: 10px 0 12px; border-bottom: 1px solid var(--rule); }
 .set:last-child { border: 0; }
-.set h4 { all: unset; display: block; font-size: 12px; font-weight: 700; opacity: .7; margin-bottom: 7px; }
+.set h4 { all: unset; touch-action: manipulation; display: block; font-size: 12px; font-weight: 700; opacity: .7; margin-bottom: 7px; }
 .opts { display: flex; flex-wrap: wrap; gap: 7px; }
 .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--key); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
 .opts button.on { background: var(--onb); color: var(--ont); font-weight: 700; }

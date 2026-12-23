@@ -199,6 +199,49 @@
     tell('touchend', [], thumb);
     await sleep(300);
     ok('置いていた親指を離しても、押したことにならない', [take(), $('.wrap').classList.contains('bars')], ['', now3]);
+    // 親指を置いたままだと、ボタンや単語に click が来ない。指を離した知らせで動かす
+    const lift = (e, held, dx = 0) => {
+      const r = e.getBoundingClientRect();
+      const ev = Object.assign(new Event('touchend', { bubbles: true, cancelable: true, composed: true }), { touches: held ? [{ identifier: 20, target: $('.touch') }] : [], changedTouches: [{ identifier: 31, target: e, clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2 }] });
+      e.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const jump = btn('次の文');
+    go(13);
+    take();
+    ok('親指を置いたままでも、ボタンが押せる', [lift(jump, true), take()], [true, 'seek 19.90']);
+    go(13);
+    ok('親指が無ければ、click に任せる(2回動かさない)', [lift(jump, false), take()], [false, '']);
+    ok('ボタンの外で離したら、押したことにしない', [lift(jump, true, 300), take()], [false, '']);
+    lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
+    ok('親指を置いたままでも、単語が押せる', [$('.card').classList.contains('on'), $('.card h3').textContent, T.play], [true, 'just', false]);
+    // 単語のカードを開いたまま「もう一度」を長押し → カードを閉じて、くり返す
+    btn('もう一度').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await sleep(600);
+    btn('もう一度').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    btn('もう一度').click();
+    ok('カードを開いたままの長押し', [$('.card').classList.contains('on'), $('.again').lastChild.textContent, T.play], [false, 'くり返し中', true]);
+    go(12.5);
+    lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
+    take();
+    btn('もう一度').click();
+    ok('カードを開いたまま、くり返しをやめる → 続きから流れる', [$('.card').classList.contains('on'), $('.again').lastChild.textContent, take()], [false, 'もう一度', 'play']);
+    // 一覧を開いたまま単語を押す → 一覧をしまって、意味を出す
+    btn('字幕の一覧').click();
+    lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
+    ok('一覧と、意味のカードが重ならない', [$('.panel').classList.contains('on'), $('.card').classList.contains('on')], [false, true]);
+    shut();
+    await sleep(340);
+    take();
+    // ペン(iPad)は、touch と pointer の両方が届く。1回は1回と数える
+    const now4 = $('.wrap').classList.contains('bars');
+    const pen = (n) => $('.touch').dispatchEvent(new PointerEvent(n, { bubbles: true, clientX: W * 0.5, clientY: 100, pointerId: 9, isPrimary: true, pointerType: 'pen' }));
+    pen('pointerdown');
+    yubi('touchstart', W * 0.5);
+    pen('pointerup');
+    yubi('touchend', W * 0.5);
+    await sleep(300);
+    ok('ペンの1回は、1回と数える', [take(), $('.wrap').classList.contains('bars')], ['', !now4]);
     ok('2回押しを、拡大に取られない(iPhone)', [...root.querySelectorAll('*')].filter((e) => e.tagName !== 'STYLE' && !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).length, 0);
 
     // 英だけ
@@ -322,6 +365,7 @@
     btn('黒い地に白い字').click();
     ok('見た目', [$('.wrap').classList.contains('box'), prefs.look], [true, 'box']);
     const set = (h) => [...root.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === h);
+    ok('設定の見出しも、2回押しで拡大しない', [...root.querySelectorAll('.panel *')].filter((e) => !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).map((e) => e.tagName), []);
     ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['字の大きさ', '字の見た目', '字の高さ', 'だれのセリフか', '英語のむずかしさ', '明るさ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
     set('下の段').querySelectorAll('button')[2].click();
     ok('下の段を「なし」に', take(), 'pick b null');

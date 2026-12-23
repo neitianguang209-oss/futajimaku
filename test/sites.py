@@ -399,6 +399,8 @@ def netflix_erabu(b):
     c.f('FutaView.site.seek(200)')
     time.sleep(6)
     c.check('先へ進んでも、訳は戻ってこない', c.st()['b'] is None and c.shown()[1] == '', [c.st(), c.shown()])
+    press(c, '日本語(自動の訳)')
+    c.check('「自動の訳」を選び直すと、また出る', c.wait("FutaView.cur.b && FutaView.cur.b.id === 'yaku' ? 1 : 0", 10), c.st())
     return c
 
 
