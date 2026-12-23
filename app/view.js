@@ -815,7 +815,7 @@ svg .f { fill: currentColor; }
 .card p { margin: 3px 0 0; font-size: 15.5px; line-height: 1.5; font-weight: 600; }
 .card p.q { font-weight: 500; font-size: 13.5px; opacity: .78; }
 .card p.h { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.13); }
-.card p.h::before { content: 'この場面'; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1; height: 19px; padding: 4px 6px; margin-top: 2px; border-radius: 5px; background: var(--accent); color: #1a1408; }
+.card p.h::before { content: 'この場面'; box-sizing: border-box; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1; height: 19px; padding: 4px 6px; margin-top: 2px; border-radius: 5px; background: var(--accent); color: #1a1408; }
 .card .wait { opacity: .55; font-weight: 500; font-size: 14px; }
 .card .tip { font-size: 11.5px; opacity: .55; margin-top: 7px; font-weight: 500; }
 
@@ -851,7 +851,7 @@ svg .f { fill: currentColor; }
   .mid { top: 50%; }
   .subs, .bars .subs { top: calc(50% + 29vw); bottom: auto; }
   .side { bottom: calc(var(--b) + 66px); }
-  .extra { top: auto; bottom: calc(var(--b) + 74px); right: calc(var(--r) + 66px); }
+  .extra { top: calc(var(--t) + 96px); }
   .top { flex-wrap: wrap; row-gap: 2px; }
   .top .name { flex: 1 1 140px; }
   .top .seg { order: 9; margin: 0 auto; }
@@ -1084,41 +1084,46 @@ svg .f { fill: currentColor; }
 
     /* ----- 画面をさわる ----- */
     // iPhone は、2回つづけて押すのを「拡大」とみなしたり、あとから click を作って届けたり(指を離した瞬間に出たボタンが押されてしまう)する。
-    // どちらも止めて、指の上げ下げを直接見て数える
-    for (const n of ['touchstart', 'touchend']) touch.addEventListener(n, (e) => e.cancelable && e.preventDefault(), { passive: false });
+    // どちらも止めて、指の上げ下げを直接見て数える。指は touch の知らせで(pointer の知らせは、端末が別の動きとみなすと途中で打ち切られる)、マウスとペンは pointer で
     let zoom = 1; // 1ポイントが、ページの中で何 px か
-    let last = { t: 0, x: 0 };
+    let last = { t: -1e9, a: -1e9, x: 0 };
     let down = null;
     let single = 0;
-    touch.addEventListener('pointerdown', (e) => (down = e.isPrimary ? { id: e.pointerId, t: e.timeStamp, x: e.clientX, y: e.clientY } : null));
-    touch.addEventListener('pointercancel', () => (down = null));
-    touch.addEventListener('pointerup', (e) => {
+    // 時間は2通り(指が動いた時刻・知らせが届いた時刻)ではかり、短いほうを使う。どちらかが当てにならなくても数えられるように
+    const since = (o, t) => Math.min(Math.abs(t - o.t), performance.now() - o.a);
+    const press = (p, t) => (down = { t, a: performance.now(), x: p.clientX, y: p.clientY });
+    const release = (p, t) => {
       const d = down;
       down = null;
       // なぞった・長く押した・指が2本のときは、押したことにしない
-      if (d && d.id === e.pointerId && e.timeStamp - d.t < 600 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 18 * zoom) tap(e);
-    });
-    function tap(e) {
+      if (d && since(d, t) < 600 && Math.hypot(p.clientX - d.x, p.clientY - d.y) < 18 * zoom) tap(p.clientX, t);
+    };
+    const drop1 = () => (down = null);
+    const finger = (n, f) => touch.addEventListener(n, (e) => (e.cancelable && e.preventDefault(), f(e, e.changedTouches[0])), { passive: false });
+    finger('touchstart', (e, p) => (e.touches.length > 1 ? drop1() : press(p, e.timeStamp)));
+    finger('touchend', (e, p) => (e.touches.length ? drop1() : release(p, e.timeStamp)));
+    touch.addEventListener('touchcancel', drop1);
+    const mouse = (n, f) => touch.addEventListener(n, (e) => e.pointerType !== 'touch' && f(e));
+    mouse('pointerdown', (e) => press(e, e.timeStamp));
+    mouse('pointerup', (e) => release(e, e.timeStamp));
+    mouse('pointercancel', drop1);
+    function tap(px, t) {
       if (panel.classList.contains('on')) return closePanel();
       if (card.classList.contains('on')) return closeWord(true);
-      const now = e.timeStamp;
       const w = touch.getBoundingClientRect();
-      const x = (e.clientX - w.left) / w.width;
-      if (now - last.t < 340 && Math.abs(e.clientX - last.x) < 80 * zoom) {
-        clearTimeout(single);
-        last = { t: now, x: e.clientX };
-        if (x < 0.38) {
-          step(-1);
-          toast('1つ前の文', 700);
-        } else if (x > 0.62) {
-          step(1);
-          toast('次の文', 700);
-        } else toggle();
-        return;
-      }
-      last = { t: now, x: e.clientX };
+      const x = (px - w.left) / w.width;
+      const twice = since(last, t) < 340 && Math.abs(px - last.x) < 80 * zoom;
+      last = { t, a: performance.now(), x: px };
       clearTimeout(single);
-      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 260);
+      if (!twice) {
+        single = setTimeout(() => bars(!barsOn(), !ad.playing()), 260);
+      } else if (x < 0.38) {
+        step(-1);
+        toast('1つ前の文', 700);
+      } else if (x > 0.62) {
+        step(1);
+        toast('次の文', 700);
+      } else toggle();
     }
 
     /* ----- 位置の棒 ----- */

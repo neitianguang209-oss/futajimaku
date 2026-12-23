@@ -150,11 +150,34 @@
     finger('pointerup', W * 0.5 + 90);
     await sleep(300);
     ok('なぞっただけなら、押したことにしない', $('.wrap').classList.contains('bars'), !was);
-    ok('指で押したあと、拡大も、後から届く click も起きない', ['touchstart', 'touchend'].map((n) => {
-      const e = new Event(n, { bubbles: true, cancelable: true, composed: true });
+    // 指(touch)で押したとき。iPhone では touch と pointer の両方が届き、pointer のほうは途中で打ち切られることがある
+    const yubi = (n, x, more = 0) => {
+      const all = [...Array(1 + more)].map((_, i) => new Touch({ identifier: i, target: $('.touch'), clientX: x + i * 120, clientY: 100 }));
+      const e = new TouchEvent(n, { bubbles: true, cancelable: true, composed: true, touches: n === 'touchend' ? all.slice(1) : all, changedTouches: all.slice(-1) });
       $('.touch').dispatchEvent(e);
       return e.defaultPrevented;
-    }), [true, true]);
+    };
+    const ptr = (n, x) => $('.touch').dispatchEvent(new PointerEvent(n, { bubbles: true, clientX: x, clientY: 100, pointerId: 5, isPrimary: true, pointerType: 'touch' }));
+    const push = (x, end = 'pointerup') => (ptr('pointerdown', x), yubi('touchstart', x), ptr(end, x), yubi('touchend', x));
+    await sleep(340);
+    ok('指で押したあと、拡大も、後から届く click も起きない', [yubi('touchstart', W * 0.5), yubi('touchend', W * 0.5)], [true, true]);
+    await sleep(340);
+    ok('指の1回は、1回と数える(2つの知らせで2回にならない)', [take(), $('.wrap').classList.contains('bars')], ['', was]);
+    push(W * 0.5, 'pointercancel');
+    push(W * 0.5, 'pointercancel');
+    ok('指でまん中を2回=止める(pointer が打ち切られても)', take(), 'pause');
+    await sleep(340);
+    push(W * 0.5);
+    push(W * 0.5);
+    ok('指でもう1度2回=再生', take(), 'play');
+    await sleep(340);
+    const now2 = $('.wrap').classList.contains('bars');
+    yubi('touchstart', W * 0.5);
+    yubi('touchstart', W * 0.5, 1);
+    yubi('touchend', W * 0.5, 1);
+    yubi('touchend', W * 0.5);
+    await sleep(300);
+    ok('指が2本なら、押したことにしない', [take(), $('.wrap').classList.contains('bars')], ['', now2]);
     ok('2回押しを、拡大に取られない(iPhone)', [...root.querySelectorAll('*')].filter((e) => e.tagName !== 'STYLE' && !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).length, 0);
 
     // 英だけ

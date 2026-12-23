@@ -14,7 +14,9 @@ YouTube・Netflix・プライム・ビデオを見るとき、英語と日本語
 python -I tools/build.py          # app/ と index.html を作り直す
 python -I test/run.py core ui     # 部品の試験(serve.ps1 を動かしておく)
 python -I test/sites.py           # 3つのサービスのつなぎ役(作りもののページで)
+python -I test/yt_flow.py iphone  # 本物の YouTube(ログインなし。字幕だけ作りもの)で、開いて・閉じて・次へ送るまで
 python -I test/home.py            # ホームの画面
+python -I test/touch.py           # 指の押し方(本物の指の知らせを送る。2回押し・1回押し)
 ```
 
 - サービスごとの違いは `src/sites/*.js` だけに書く。ページの中身を読む側は `src/hook.js`、画面の側は `src/view.js`・`src/ui.js`
