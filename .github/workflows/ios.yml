@@ -51,10 +51,10 @@ jobs:
         env:
           PICK: ${{ inputs.only || matrix.only }}
         run: |
-          # 手で入れた文字は、英数字と空白だけ残して使う。無い名前のまま進むと1つも走らずに「合格」になるので、組み立てる前に止める
+          # 手で入れた文字は、英数字と空白だけ残して使う。試験でない名前のまま進むと1つも走らずに「合格」になるので、組み立てる前に止める
           ONLY=""
           for t in $(printf %s "$PICK" | LC_ALL=C tr -cd 'A-Za-z0-9 '); do
-            grep -q "func $t()" UITests/FlowTests.swift || { echo "その名前の試験はありません $t"; exit 1; }
+            grep -q "^    func $t()" UITests/FlowTests.swift || { echo "その名前の試験はありません $t"; exit 1; }
             ONLY="$ONLY -only-testing:FutajimakuUITests/FlowTests/$t"
           done
           [ -n "$ONLY" ] || { echo "試験の名前がありません"; exit 1; }
@@ -79,7 +79,7 @@ jobs:
           xcrun simctl bootstatus "$DEV" -b > /dev/null
           xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$DEV" \
             -derivedDataPath build -resultBundlePath build/run.xcresult $ONLY > out/run.log 2>&1 && OK=1 || OK=0
-          cat out/*/result.txt || tail -40 out/run.log
+          cat out/*/result.txt || { tail -40 out/run.log; OK=0; } # 結果が無いのは、試験が1つも走らなかったとき
           [ "$OK" = 1 ]
       - name: 写真と記録をまとめる
         if: ${{ !cancelled() }}

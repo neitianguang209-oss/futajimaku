@@ -197,12 +197,12 @@ final class FlowTests: XCTestCase {
         see("まん中のボタンで、続きから流れる", 8) { !$0.b("paused") }
     }
 
-    /// アプリに合図を送る。やり終えて、そのあとの様子が書き出されるまで待つ
-    private func tell(_ s: String) {
+    /// アプリに合図を送る。やり終えて、そのあとの様子が書き出されるまで待つ(quick なら待たない。回っている最中に、次の合図を送るため)
+    private func tell(_ s: String, quick: Bool = false) {
         try? s.write(toFile: cmd, atomically: true, encoding: .utf8)
         let end = Date().addingTimeInterval(20)
         while Date() < end, FileManager.default.fileExists(atPath: cmd) { pause(0.1) }
-        let n = now.i("n") + 2
+        let n = now.i("n") + (quick ? 0 : 2)
         while Date() < end, now.i("n") < n { pause(0.1) }
         if Date() >= end {
             log("× 合図が届かない: " + s)
@@ -535,8 +535,8 @@ final class FlowTests: XCTestCase {
     }
 
     /// 向きと、そのあとの並び方。iPad は向きをこちらで決めないので、iPhone だけ
-    func test8Muki() throws {
-        guard FlowTests.phone else { throw XCTSkip("iPhone だけの試験") }
+    func test8Muki() {
+        guard FlowTests.phone else { return log("△ 向きの試験は、iPhone だけ") }
         XCUIDevice.shared.orientation = .portrait
         defer { XCUIDevice.shared.orientation = .portrait }
         start([:])
@@ -579,6 +579,7 @@ final class FlowTests: XCTestCase {
         tell("watch next")
         see("次の動画へ移っただけなら、横のまま「ふだん」へ") { $0.wide && $0.placed && $0.t("step") == "free" }
         tell("watch 1")
+        stays("反対の横のまま見始めても、上下はひっくり返らない") { $0.i("face") == 4 }
         grip("横に持つ", .landscapeLeft)
         see("また横いっぱい") { $0.full && $0.i("face") == 3 }
 
@@ -587,6 +588,11 @@ final class FlowTests: XCTestCase {
         see("横に持ったまま閉じても、縦になる") { !$0.wide && $0.placed && $0.t("step") == "back" }
         stays("2秒たっても、縦のまま") { !$0.wide && $0.t("step") == "back" }
         calm("mukiB1")
+        // 横に回りかけている所で閉じる
+        tell("watch 1", quick: true)
+        tell("watch 0")
+        pause(2)
+        see("回っている最中に閉じても、縦に落ち着く") { !$0.wide && $0.placed && $0.t("step") == "back" }
         grip("縦に持ち替える", .portrait)
         see("「ふだん」に戻る") { !$0.wide && $0.t("step") == "free" }
         grip("横に持つ", .landscapeLeft)

@@ -61,6 +61,7 @@ final class Shell: UIViewController {
     var step: Step { wide ? .wide : back ? .back : .free }
     private var turns = 0 // 向きを頼んだ番号。古いやり直しを捨てるのに使う
     private var later: UIInterfaceOrientationMask? // 前に出たときに、頼み直す向き
+    private var spare = false // 回り終わっても形が合わないときの、頼み直し1回分
     private var nudged = Date.distantPast
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
@@ -79,6 +80,7 @@ final class Shell: UIViewController {
         back = want == .portrait && Service.phone
         turns += 1
         later = nil
+        spare = true
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -121,9 +123,15 @@ final class Shell: UIViewController {
     }
 
     private func settle() {
-        if let want = later { ask(want) }
+        let tall = view.bounds.height > view.bounds.width
+        if let want = later {
+            ask(want)
+        } else if spare, step == .wide && tall || step == .back && !tall {
+            spare = false // 回っている最中に頼むと、断られ続けたり聞き流されたりして、そのまま固まることがある。もう1回だけ頼む
+            ask(step == .wide ? .landscape : .portrait)
+        }
         // 縦に戻りきって、端末も縦に持たれたら「ふだん」へ(平置きや、持ち方が分からないときは、そのまま待つ)
-        if back, UIDevice.current.orientation.isPortrait, view.bounds.height > view.bounds.width {
+        if back, tall, UIDevice.current.orientation.isPortrait {
             back = false
             setNeedsUpdateOfSupportedInterfaceOrientations()
         }
