@@ -334,6 +334,16 @@
 
   /* ---------- 設定と使い方 ---------- */
 
+  const LIGHTS = { '': '自動', light: 'ライト', dark: 'ダーク' };
+  function light(v) {
+    store.set('light', v);
+    window.futaLight(v);
+  }
+  function pickLight(v) {
+    light(v);
+    if (info && info.look) native('look', { style: v || 'auto' }).catch(say);
+    else store.set('lightOwn', true); // アプリにまだ渡していない
+  }
   const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
   const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
   let sheet = null;
@@ -360,7 +370,7 @@
   const INSTALL = [
     ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
     ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
-    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。7日ごとの入れ直しは、同じ Wi-Fi にいれば自動です。'],
+    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。入れてから7日で使えなくなるので、その前に1回、iPhone・iPad をパソコンにケーブルでつなぎます(Sideloadly が動いていれば、自動で入れ直されます)。'],
   ];
   const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
 
@@ -374,6 +384,7 @@
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
+        set('明るさ', opts(Object.entries(LIGHTS), store.get('light', ''), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
@@ -404,6 +415,13 @@
       info = await native('hello');
     } catch (e) {
       return;
+    }
+    // 明るさを受け取れるアプリ(返事に look が入る)では、アプリの値を正とする。古いアプリで選んであった分だけは、最初の1回にこちらから渡す
+    if (info.look) {
+      delete document.documentElement.dataset.old;
+      if (info.look === 'auto' && store.get('lightOwn', false)) pickLight(store.get('light', ''));
+      else light(info.look === 'auto' ? '' : info.look);
+      store.set('lightOwn', false);
     }
     // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
     if (info.key && !key()) window.Aikotoba.set(info.key);

@@ -1,7 +1,8 @@
 """ホームのページの試験と写真。先に serve.ps1(ポート 5519)を動かしておく。  python -I test/home.py [写真を置くフォルダ]
 本物の保存先には触れない(supabase への通信は、作りものの返事に差し替える)。
 """
-import io, json, os, sys, time
+import base64, io, json, os, sys, time
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'test'))
@@ -11,7 +12,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 BASE = os.environ.get('FUTA_BASE', 'http://localhost:5519/')
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, '.devdata')
 
-# アプリのかわり。呼ばれたことは __calls に残る
+# アプリのかわり。呼ばれたことは __calls に残る。sessionStorage.look があれば、明るさを受け取って覚える新しいアプリ、無ければ古いアプリ
 APP = '''
 window.__calls = [];
 window.__info = { app: '1.0 (1)', level: 1, ver: '202612230338', phone: true, key: '%KEY%', primeOther: false, clip: true, last: 'netflix',
@@ -21,11 +22,13 @@ window.__info = { app: '1.0 (1)', level: 1, ver: '202612230338', phone: true, ke
     { service: 'youtube', video: 'abc12345678', title: 'The next outbreak? We are not ready | Bill Gates | TED', part: 'TED', url: 'https://m.youtube.com/watch?v=abc12345678', t: 210, dur: 516, at: Date.now() / 1000 - 90000 },
     { service: 'prime', video: 'B0AAAA1111', title: 'とても長い題名の映画がここに入ったときに二行までで切れるかどうかを見るための題名(字幕版)その二', part: '', url: 'https://www.amazon.co.jp/gp/video/detail/B0AAAA1111/', t: 5600, dur: 5700, at: Date.now() / 1000 - 5000 },
   ] };
+if (sessionStorage.look) __info.look = sessionStorage.look;
 window.webkit = { messageHandlers: { futaHome: { async postMessage(m) {
   __calls.push(m);
   if (m.name === 'hello') return JSON.parse(JSON.stringify(__info));
   if (m.name === 'update') return { ver: '202612230338', changed: false };
   if (m.name === 'clip') return false;
+  if (m.name === 'look') __info.look = sessionStorage.look = m.body.style;
   return true;
 } } } };
 '''
@@ -38,6 +41,15 @@ WORDS = [
 CLOUD = [
     {'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak? We are not ready | Bill Gates | TED', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 300, 'dur': 516, 'updated_at': '2099-01-01T00:00:00Z'},
 ]
+# その中に見えている字の [地の色との差(いちばん小さい所の倍率), 調べた数, 地の明るさ(0〜1)]
+READ = r'''((root) => {
+  const rgb = (e, k) => getComputedStyle(e)[k].match(/[\d.]+/g).map(Number);
+  const lum = (c) => c.slice(0, 3).map((x) => ((x /= 255) > 0.03928 ? ((x + 0.055) / 1.055) ** 2.4 : x / 12.92)).reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0);
+  const ground = (e) => (rgb(e, 'backgroundColor')[3] === 0 ? ground(e.parentElement) : rgb(e, 'backgroundColor'));
+  const says = (e) => e.offsetHeight && (e.matches('input:not([type=checkbox])') || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+  const r = [...document.querySelectorAll(root + ' *')].filter(says).map((e) => [lum(rgb(e, 'color')) + 0.05, lum(ground(e)) + 0.05]);
+  return [Math.min(...r.map(([a, b]) => Math.max(a, b) / Math.min(a, b))), r.length, lum(ground(document.querySelector(root)))];
+})'''
 sent = []
 slow = {'load': 0, 'send': 0, 'bad': False}  # 読み込みを待たせる秒数・送る分を待たせる秒数・送る分だけ失敗させる
 gone = set()  # 裏側で消えた物(1つでも消したら、一覧から外して返す)
@@ -76,15 +88,38 @@ def main():
     def tab(key='', app=True, w=402, h=874, dark=False):
         t = b.tab()
         t.size(w, h, 62 if h > w else 0)
-        t.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark' if dark else 'light'}])
+        device(t, dark)
         t.serve([(r'supabase\.co/', rpc)], ['*supabase.co/*'])
         t.inject("try { if (!sessionStorage.fresh) { localStorage.clear(); sessionStorage.fresh = 1; } } catch (e) {}")
+        # 本文が始まる前(まだ何も描いていないとき)の明るさ
+        t.inject("new MutationObserver((_, o) => document.body && (o.disconnect(), (window.__first = getComputedStyle(document.documentElement).colorScheme))).observe(document, { childList: true, subtree: true })")
         if app:
             t.inject(APP.replace('%KEY%', key))
+        again(t)
+        return t
+
+    def again(t):
         t.go(BASE + 'index.html')
         t.until("document.querySelector('.sites .site') ? 1 : 0", 10)
         time.sleep(0.9)
-        return t
+
+    def device(t, dark):
+        t.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-color-scheme', 'value': 'dark' if dark else 'light'}])
+
+    def seen(t):
+        """[時計の後ろの色, 地の色, ブラウザの枠の色(端末がライトのとき・ダークのとき)]。色は、描かれた画面から読む"""
+        im = Image.open(io.BytesIO(base64.b64decode(t.call('Page.captureScreenshot', format='png')['data']))).convert('RGB')
+        return ['#%02x%02x%02x' % im.getpixel((6, y * 2)) for y in (30, 400)] + [t.js("[...document.querySelectorAll('meta[name=\"theme-color\"]')].map((m) => m.content).join()")]
+
+    def pick(t, label):
+        """設定の「明るさ」を選んで、そこの説明を返す"""
+        t.js("document.querySelector('.sheet') || document.querySelector('[aria-label=\"設定と使い方\"]').click()")
+        v = t.js("(() => { const x = [...document.querySelectorAll('.sheet h3')].find((x) => x.textContent === '明るさ').parentElement; [...x.querySelectorAll('button')].find((b) => b.textContent === '%s').click(); return (x.querySelector('.fine') || {}).textContent || ''; })()" % label)
+        time.sleep(0.4)
+        return v
+
+    def told(t):
+        return json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'look').map((x) => x.body.style))"))
 
     try:
         # アプリの中・合言葉あり
@@ -114,6 +149,7 @@ def main():
         t.js("document.querySelector('.word [aria-label=\"覚えた\"]').click()")
         time.sleep(0.4)
         check('覚えた → 一覧から移る', t.js("document.querySelectorAll('.word').length") == 1 and ('futa_api', {'p_key': 'test-key', 'p_action': 'known', 'p_args': {'id': 'w1', 'known': True}}) in sent, sent[-2:])
+        check('短い知らせは、1行で出る', t.js("document.querySelector('.toast').offsetHeight") < 60)
         t.js("document.querySelector('.toast button').click()")
         time.sleep(0.3)
         check('元に戻す', t.js("document.querySelectorAll('.word').length") == 2 and sent[-1][1]['p_args'] == {'id': 'w1', 'known': False}, sent[-1:])
@@ -201,10 +237,75 @@ def main():
         time.sleep(0.4)
         t.shot(os.path.join(OUT, 'h8.png'))
         check('ブラウザでは、専用アプリの入れ方が出る', 'Sideloadly' in t.js("document.querySelector('.sheet').innerText"))
+        s = t.js("document.querySelector('.sheet').innerText")
+        check('入れ直しは、7日のうちにケーブルでつなぐと書いてある', '7日' in s and 'ケーブル' in s and '同じ Wi-Fi' not in s)
         check('例外なし(ブラウザ)', not t.logs, t.logs)
         # iPad のたて
         t = tab('test-key', w=820, h=1180, dark=True)
         t.shot(os.path.join(OUT, 'h9.png'))
+
+        # 明るさ。古いアプリ(いまの iPhone に入っている物)では、このページだけに効かせる
+        L, D = '#f2f2f0', '#000000'
+        for dark, label, own, want, v in ((True, 'ライト', D, L, 'light'), (False, 'ダーク', L, D, 'dark')):
+            n = f'端末が{"ダーク" if dark else "ライト"}で{label}: '
+            t = tab('test-key', dark=dark)
+            check(n + '選ぶまでは端末のまま・上の帯なし', seen(t) == [own, own, L + ',' + D] and t.js('__first') == 'light dark', [seen(t), t.js('__first')])
+            fine = pick(t, label)
+            x = [own, want, want + ',' + want]
+            check(n + '画面が変わる・時計の後ろは端末の側の色', seen(t) == x, seen(t))
+            check(n + '古いアプリには頼まず、説明も「この画面」', not told(t) and fine.startswith('この画面の明るさです。'), [told(t), fine])
+            t.js("document.querySelector('.sheet').scrollTop = 560")
+            time.sleep(0.2)
+            t.shot(os.path.join(OUT, v + '-set.png'))
+            again(t)
+            check(n + '開き直しても覚えていて、描く前から選んだ色', seen(t) == x and t.js('__first') == v, [seen(t), t.js('__first')])
+            t.shot(os.path.join(OUT, v + '-home.png'))
+            t.js("Aikotoba.ask(); document.querySelector('.akt-go').click()")
+            time.sleep(0.4)
+            r = t.js(READ + "('.akt-box')")
+            check(n + '合言葉の窓も選んだ明るさで、どの字も読める', r[0] >= 4.5 and r[1] == 8 and (r[2] > 0.8 if v == 'light' else r[2] < 0.05), r)
+            t.shot(os.path.join(OUT, v + '-pass.png'))
+            t.js("document.querySelector('.akt-later').click()")
+            if v == 'light':
+                t.js("[...document.querySelectorAll('h2 .pill')].pop().click()")
+                r = [t.js("document.documentElement.dataset.skin = '" + k + "'; " + READ + "('.main')") for k in ('mono', 'forest', 'pink', 'navy', '')]
+                check('ライトでは、5つの色のどれでも字が読める', min(x[0] for x in r) >= 3 and r[0][1] > 25, r)
+            device(t, not dark)
+            time.sleep(0.2)
+            check(n + '端末も同じ明るさに変われば、帯は消える', seen(t) == [want, want, x[2]], seen(t))
+            device(t, dark)
+            pick(t, '自動')
+            check(n + '自動に戻すと端末に従い、帯も消える', seen(t) == [own, own, L + ',' + D], seen(t))
+            device(t, not dark)
+            time.sleep(0.2)
+            check(n + '自動のまま端末が変わると、ついていく', seen(t) == [want, want, L + ',' + D] and not told(t), seen(t))
+            check(n + '例外なし', not t.logs, t.logs)
+        # 明るさを受け取れる新しいアプリに替えると、アプリの値が正
+        t = tab('test-key')
+        pick(t, 'ライト')
+        t.js("sessionStorage.look = 'dark'")
+        again(t)
+        check('新しいアプリ: このページの控えより、アプリの値', seen(t) == [D, D, D + ',' + D] and t.js("localStorage['futajimaku:light']") == '"dark"' and not told(t), [seen(t), told(t)])
+        fine = pick(t, 'ライト')
+        pick(t, '自動')
+        pick(t, 'ダーク')
+        check('新しいアプリ: 変えたら送る・説明は「アプリ全体」・上の帯なし', told(t) == ['light', 'auto', 'dark'] and fine == 'アプリ全体に効きます。' and seen(t)[0] == D, [told(t), fine, seen(t)])
+        t.js("__info.look = 'auto'; futaShown()")
+        time.sleep(0.4)
+        check('新しいアプリ: アプリの側で変われば、ついていく', seen(t) == [L, L, L + ',' + D] and len(told(t)) == 3, seen(t))
+        # 古いアプリで選んであった分は、入れ替えたときに1回だけ渡す(アプリのほうでは、まだ選んでいないとき)
+        t = tab('test-key', dark=True)
+        pick(t, 'ライト')
+        t.js("sessionStorage.look = 'auto'")
+        again(t)
+        check('アプリを入れ替えても、選んだ明るさが残る', seen(t) == [L, L, L + ',' + L] and told(t) == ['light'], [seen(t), told(t)])
+        t.js("__info.look = 'auto'; futaShown()")
+        time.sleep(0.4)
+        check('渡すのは1回だけ', seen(t) == [D, D, L + ',' + D] and told(t) == ['light'], [seen(t), told(t)])
+        check('例外なし(新しいアプリ)', not t.logs, t.logs)
+        # ブラウザでは、このページだけ。説明も帯も要らない
+        t = tab(app=False, dark=True)
+        check('ブラウザ: ライトにできる・説明なし・帯なし', pick(t, 'ライト') == '' and seen(t) == [L, L, L + ',' + L], seen(t))
     finally:
         b.close()
     return 0 if ok else 1
