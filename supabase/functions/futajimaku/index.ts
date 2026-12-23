@@ -451,28 +451,56 @@ function readCast(s: string): Person[] | null {
 }
 const castText = (c: Person[]) => c.map((x) => `${x.n} ${x.name}${x.full && x.full !== x.name ? ' (' + x.full + ')' : ''} — ${x.who}${x.hint ? '。' + x.hint : ''}${x.tags.length ? '。名札: ' + x.tags.join(', ') : ''}`).join('\n');
 
-// 作品の登場人物の説明を、日本語版ウィキペディアから借りる(名前の書き方と、人どうしの関係の手がかりにするだけ)。無くても困らない
+// 作品の登場人物の説明を、日本語版ウィキペディアから借りる(名前の書き方と、人どうしの関係の手がかりにするだけ)。無くても困らない。
+// 続けて何度も聞くと断られるので、本文ごと1回でもらって、要る所をこちらで切り出す
 async function wiki(title: string, series: boolean) {
   const end = AbortSignal.timeout(9000);
-  const get = async (lang: string, p: Record<string, string>) => {
-    const u = `https://${lang}.wikipedia.org/w/api.php?` + new URLSearchParams({ format: 'json', formatversion: '2', ...p });
+  // deno-lint-ignore no-explicit-any
+  const get = async (lang: string, p: Record<string, string>): Promise<any[]> => {
+    const u = `https://${lang}.wikipedia.org/w/api.php?` + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', ...p });
     for (let k = 0; ; k++) {
       const r = await fetch(u, { headers: { 'User-Agent': 'futajimaku/1.0 (personal subtitle reader)' }, signal: end });
       const j = r.ok ? await r.json() : (await r.body?.cancel(), null);
-      if (j && !/busy|ratelimited|maxlag/.test(j.error?.code || '')) return j;
-      if (k > 1) return {};
-      await nap(1500);
+      // deno-lint-ignore no-explicit-any
+      if (j && !/busy|ratelimited|maxlag/.test(j.error?.code || '')) return (j.query?.pages || []).sort((x: any, y: any) => (x.index || 0) - (y.index || 0));
+      console.warn('ウィキペディアに断られた', r.status, j?.error?.code || '');
+      if (k > 1) return [];
+      await nap(Math.min(4000, Math.max(1200, (+(r.headers.get('retry-after') || 0) || 0) * 1000)));
     }
   };
-  const page = async (t: string) => {
-    const s = (await get('ja', { action: 'parse', prop: 'sections', redirects: '1', page: t })).parse;
-    // deno-lint-ignore no-explicit-any
-    const hit = (s?.sections || []).filter((x: any) => /^(主な|主要|おもな)?(登場人物|キャスト|出演)/.test(x.line)).slice(0, 1);
-    if (!hit.length) return '';
-    const w = (await get('ja', { action: 'parse', prop: 'wikitext', redirects: '1', section: hit[0].index, page: s.title })).parse?.wikitext || '';
-    let t2 = w.replace(/<!--[\s\S]*?-->|<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/g, '').replace(/\{\{仮リンク\|([^|}]+)[^}]*\}\}/g, '$1');
-    for (let k = 0; k < 3; k++) t2 = t2.replace(/\{\{[^{}]*\}\}/g, '');
-    return `(${s.title})\n` + t2.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,}|<[^>]+>/g, '').replace(/\n{2,}/g, '\n').slice(0, 9000);
+  const BODY = { prop: 'revisions', rvprop: 'content', rvslots: 'main' };
+  const PEOPLE = /登場人物|登場キャラクター|人物一覧|キャスト|出演/;
+  const neat = (w: string) => {
+    let t = w.replace(/<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/g, '').replace(/\{\{仮リンク\|([^|}]+)[^}]*\}\}/g, '$1');
+    for (let k = 0; k < 3; k++) t = t.replace(/\{\{[^{}]*\}\}/g, '');
+    return t.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,}|<[^>]+>/g, '').replace(/\n{2,}/g, '\n').trim();
+  };
+  // 記事の中の「登場人物」や「キャスト」の所(次の同じ大きさの見出しまで)
+  // deno-lint-ignore no-explicit-any
+  const people = async (pg: any, deep = true): Promise<string> => {
+    const w = String(pg?.revisions?.[0]?.slots?.main?.content || '').replace(/<!--[\s\S]*?-->/g, '');
+    const heads = [...w.matchAll(/^(={2,5})[ \t]*(.+?)[ \t]*\1[ \t]*$/gm)];
+    const i = heads.findIndex((h) => /^(主な|主要な?|おもな)?(登場人物|登場キャラクター|キャスト|出演)/.test(neat(h[2])));
+    if (i < 0) return '';
+    const next = heads.slice(i + 1).find((h) => h[1].length <= heads[i][1].length);
+    const part = w.slice(heads[i].index! + heads[i][0].length, next?.index);
+    const t = neat(part);
+    // 人物の説明だけ、別の記事に分けてある作品
+    const more = [...part.matchAll(/\{\{\s*(?:main2?|see|see also|details|詳細記事)\s*\|([^{}]*)\}\}/gi)].flatMap((m) => m[1].split('|')).map((x) => x.replace(/#.*$|[[\]]/g, '').trim()).filter((x) => PEOPLE.test(x) && x.length > 6).pop();
+    if (deep && t.length < 600 && more) {
+      const [q] = await get('ja', { ...BODY, redirects: '1', titles: more });
+      const all = neat(String(q?.revisions?.[0]?.slots?.main?.content || '').replace(/<!--[\s\S]*?-->/g, ''));
+      if (all.length > t.length) return `(${q.title})\n${all}`.slice(0, 9000);
+    }
+    return t.length > 40 ? `(${pg.title})\n${t}`.slice(0, 9000) : '';
+  };
+  // deno-lint-ignore no-explicit-any
+  const first = async (pages: any[]) => {
+    for (const x of pages) {
+      const t = await people(x);
+      if (t) return t;
+    }
+    return '';
   };
   try {
     const name = title.replace(/\s*[（(［\[【].*$/, '').trim();
@@ -481,23 +509,21 @@ async function wiki(title: string, series: boolean) {
       const [a, b] = [plain(t.replace(/\s*[（(].*$/, '')), plain(name)];
       return a.length > 1 && (a === b || (b.length > 4 && a.includes(b)) || (a.length > 4 && b.includes(a)));
     };
+    // 同じ名前の本などがあるときは、(映画)や(テレビドラマ)の付いた記事が本命
+    const direct = async () => {
+      const r = await get('ja', { ...BODY, redirects: '1', titles: [name + (series ? ' (テレビドラマ)' : ' (映画)'), name].join('|') });
+      return await first(r.sort((x, y) => +/\)$/.test(y.title) - +/\)$/.test(x.title)));
+    };
     if (/[ぁ-んァ-ヶ一-龠]/.test(name)) {
-      // 同じ名前の本などがあるときは、(映画)や(テレビドラマ)の付いたページが本命
-      for (const t of [name + (series ? ' (テレビドラマ)' : ' (映画)'), name]) {
-        const s = await page(t);
-        if (s) return s;
-      }
-      const r = await get('ja', { action: 'query', list: 'search', srlimit: '5', srnamespace: '0', srsearch: name + (series ? ' ドラマ 登場人物' : ' 映画 登場人物') });
-      // deno-lint-ignore no-explicit-any
-      const t = (r.query?.search || []).map((x: any) => x.title).find(like);
-      return t ? await page(t) : '';
+      const search = async (q: string) => await first((await get('ja', { ...BODY, generator: 'search', gsrlimit: '4', gsrnamespace: '0', gsrsearch: q })).filter((x) => like(x.title)));
+      const kind = series ? 'テレビドラマ' : '映画';
+      return (await direct()) || (await search(`intitle:"${name.replace(/"/g, '')}" ${kind}`)) || (await search(`${name} ${kind} 登場人物`));
     }
     // 英語の題は、英語版で探してから、対になる日本語の記事へ
-    const r = await get('en', { action: 'query', generator: 'search', gsrlimit: '5', gsrnamespace: '0', gsrsearch: name + (series ? ' TV series' : ' film'), prop: 'langlinks', lllang: 'ja', lllimit: '50' });
-    // deno-lint-ignore no-explicit-any
-    const t = (r.query?.pages || []).sort((a: any, b: any) => a.index - b.index).find((x: any) => like(x.title) && x.langlinks?.length);
-    return t ? await page(t.langlinks[0].title) : '';
-  } catch {
+    const t = (await get('en', { generator: 'search', gsrlimit: '5', gsrnamespace: '0', gsrsearch: name + (series ? ' TV series' : ' film'), prop: 'langlinks', lllang: 'ja', lllimit: '50' })).find((x) => like(x.title) && x.langlinks?.length);
+    return (t && (await first(await get('ja', { ...BODY, redirects: '1', titles: t.langlinks[0].title })))) || (await direct());
+  } catch (e) {
+    console.warn('ウィキペディアを読めない', String(e));
     return '';
   }
 }
