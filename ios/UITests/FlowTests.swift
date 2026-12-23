@@ -7,6 +7,9 @@ import XCTest
 final class FlowTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
     private static var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    /// 試験の道具の2回押しは、指を離すのと同時に次を押す(すき間 0 秒。人の指では起きない)。iOS 26 の WebKit はその2回目をページに届けず、iOS 27 は届ける。
+    /// だから、2回押しは iOS 27 の台で確かめる
+    private static var twice: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
     private static var out: String { root + "/ios/out/" + (phone ? "phone" : "pad") }
     private static var fails = 0
     private var file: String { FlowTests.out + "/state.json" }
@@ -137,19 +140,20 @@ final class FlowTests: XCTestCase {
     private func hold() {
         if now.b("paused") {
             if !now.b("bars") { empty().tap() }
-        } else {
+        } else if FlowTests.twice {
             // 帯が出ると、押した所のすぐ下に大きな再生ボタンが来る。それが勝手に押されないかも、ここで確かめる
             point(now.n("iw") * 0.5, now.n("ih") * (now.wide ? 0.43 : 0.5)).doubleTap()
             pause(1)
         }
-        if see("まん中を2回押すと止まり、帯が出たままになる", 8, { $0.b("paused") && $0.b("bars") }) { return }
-        // 2回押しがだめでも、残りの確かめは続ける
+        if FlowTests.twice, see("まん中を2回押すと止まり、帯が出たままになる", 8, { $0.b("paused") && $0.b("bars") }) { return }
+        // 2回押しを使わないとき・だめだったときは、帯を出してから、まん中のボタンで止める
         for _ in 0..<4 where !(now.b("paused") && now.b("bars")) {
             if !now.b("bars") { empty().tap() }
             pause(0.5)
             if !now.b("paused"), let p = now.buttons["再生・一時停止"] { point(p[0], p[1]).tap() }
             pause(0.8)
         }
+        if !FlowTests.twice { see("帯を出して、まん中のボタンで止める", 4) { $0.b("paused") && $0.b("bars") } }
     }
 
     private func resume() {
@@ -185,7 +189,6 @@ final class FlowTests: XCTestCase {
         fits("ボタンや字の大きさが、画面に合っている")
         see("英語と日本語が並ぶ") { $0.both }
         see("サイトの字幕は隠れている") { $0.b("hideSite") }
-        let zoom = now.n("zoom")
         shot("nf-1")
         flow("nf")
         // ここからは、止めたまま。日本語を隠して、押すと出す
@@ -223,7 +226,10 @@ final class FlowTests: XCTestCase {
         }
         press("閉じる")
         see("一覧が閉じる") { $0.s("panel").isEmpty }
-        see("ページは拡大も移動もしていない") { abs($0.n("zoom") - zoom) < 0.01 }
+        see("ページは拡大も移動もしていない") { v in
+            let f = v.o["web"] as? [Double] ?? []
+            return f.count == 4 && abs(v.n("zoom") * v.n("iw") / max(f[2], 1) - 1) < 0.02
+        }
         if !FlowTests.phone {
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(3)
@@ -280,9 +286,11 @@ final class FlowTests: XCTestCase {
         see("空いた所を1回押すと、帯が出る", 6) { $0.did("bars", "true", m) }
         see("しばらくすると、帯が消える", 10) { !$0.b("bars") }
         // 2回つづけて押すと、前の文・次の文
-        m = now.mark
-        point(now.n("iw") * 0.8, now.n("ih") * 0.3).doubleTap()
-        see("右を2回押すと、次の文へ", 6) { $0.did("toast", "次の文", m) }
+        if FlowTests.twice {
+            m = now.mark
+            point(now.n("iw") * 0.8, now.n("ih") * 0.3).doubleTap()
+            see("右を2回押すと、次の文へ", 6) { $0.did("toast", "次の文", m) }
+        } else { log("△ 2回押しは、iOS 27 の台で確かめる") }
         // 位置の棒
         hold()
         shot(name + "-bars")
@@ -340,7 +348,7 @@ final class FlowTests: XCTestCase {
             start(["FUTA_PAGE": "test/\(page).html"])
             pause(1)
             XCUIDevice.shared.orientation = .landscapeLeft
-            for step in 1...2 {
+            for step in 1...5 {
                 let end = Date().addingTimeInterval(60)
                 var r: [String: Any] = [:]
                 while Date() < end {
@@ -348,6 +356,7 @@ final class FlowTests: XCTestCase {
                     if r["step"] as? Int == step { break }
                     pause(0.3)
                 }
+                pause(0.6)
                 guard r["step"] as? Int == step, let iw = r["iw"] as? Double, let p = Photo(XCUIScreen.main.screenshot().image.cgImage, wide: true) else {
                     log("× 描き残し \(page) \(step): 場面が出ない \(now.o)")
                     XCTFail("描き残しの場面が出ない")
@@ -370,7 +379,7 @@ final class FlowTests: XCTestCase {
                 log("\(bad.isEmpty ? "○" : "×") \(name)")
                 for b in bad { log("    " + b) }
                 if page == "nokori" { XCTAssert(bad.isEmpty, name + bad.joined(separator: "\n")) }
-                if step < 2 { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }
+                if step < 5 { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }
             }
             app.terminate()
         }

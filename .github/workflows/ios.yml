@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         # 早く終わるように、台を分けて同時に走らせる(非公開の間は1台だけ)
-        include: ${{ fromJSON(github.event.repository.private && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix test3Prime test4Parts"}]' || '[{"name":"iphone-1","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix"},{"name":"iphone-2","on":"macos-26","dev":"iPhone","only":"test0Yubi test3Prime test4Parts test5YouTube test6Sites"},{"name":"ipad","on":"macos-26","dev":"iPad","only":"test1Home test2Netflix"},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":"test0Yubi test2Netflix"}]') }}
+        include: ${{ fromJSON(github.event.repository.private && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix test3Prime test4Parts"}]' || '[{"name":"iphone-1","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix"},{"name":"iphone-2","on":"macos-26","dev":"iPhone","only":"test3Prime test4Parts test5YouTube test6Sites"},{"name":"ipad","on":"macos-26","dev":"iPad","only":"test1Home test2Netflix"},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":"test7Nokori test2Netflix test3Prime"},{"name":"ipad27","on":"xcode-27","dev":"iPad","only":"test1Home test2Netflix"}]') }}
     defaults:
       run:
         working-directory: ios

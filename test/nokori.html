@@ -6,8 +6,22 @@
 <script src="../src/core.js"></script>
 <script src="../src/ui.js"></script>
 <script>
-// Netflix・プライムのパソコン用ページと同じ「縮めて表示されるページ」で、字幕を何度も入れ替え、消えたあとに字の切れ端が残らないかを見る。
-// 場面ごとに止まって、__r に「まっ黒なはずの所(dark)」「1色のはずの所(flat)」を書く。FlowTests の test7Nokori が写真の点を数え、画面を押して次へ進める
+// Netflix・プライムのパソコン用ページと同じ「縮めて表示されるページ」で、字幕が消えた瞬間に、前の字の切れ端や線が残らないかを見る。
+// 線は、ボタンが光るのと字幕が消えるのが続けて起きた直後に出やすい。その瞬間で画面を止めて(時計を全部止めて)写真を撮れるようにする。
+// 場面ごとに、__r に「まっ黒なはずの所(dark)」「上から下まで1色のはずの所(flat)」を書く。FlowTests の test7Nokori が写真の点を数え、画面を押して次へ進める
+const clocks = new Set();
+for (const n of ['setTimeout', 'setInterval']) {
+  const real = window[n];
+  window['real_' + n] = real;
+  window[n] = (...a) => {
+    const h = real(...a);
+    clocks.add(h);
+    return h;
+  };
+}
+const freeze = () => (clocks.forEach((h) => (clearTimeout(h), clearInterval(h))), clocks.clear());
+const wait = (ms) => new Promise((ok) => real_setTimeout(ok, ms));
+
 const say = [
   ['And I told you I can’t figure out this map.', 'だから、この地図が読めないんだって'],
   ['Give me that. You’re holding it upside down.', '貸して。上下が逆さまだよ'],
@@ -17,64 +31,75 @@ const say = [
 const cues = (k) => Array.from({ length: 12 }, (_, i) => ({ s: i * 3 + 1, e: i * 3 + 3, t: say[i % 4][k] }));
 const T = { t: 0, rate: 1 };
 const none = () => {};
-const ui = FutaUI(
-  { time: () => T.t, duration: () => 60, playing: () => true, play: none, pause: none, seek: (s) => (T.t = s), rate: (r) => (T.rate = r), ad: () => '', title: () => ({ title: '描き残し', part: '' }), extra: () => [] },
-  { prefs: () => ({}), savePrefs: none, native: none, has: () => false, leave: none },
-);
-const root = ui.host.shadowRoot;
-const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+let ui = null;
+let root = null;
+function make() {
+  if (ui) ui.destroy();
+  T.t = 0;
+  ui = FutaUI(
+    { time: () => T.t, duration: () => 60, playing: () => true, play: none, pause: none, seek: (s) => (T.t = s), rate: (r) => (T.rate = r), ad: () => '', title: () => ({ title: '描き残し', part: '' }), extra: () => [] },
+    { prefs: () => ({}), savePrefs: none, native: none, has: () => false, leave: none },
+  );
+  root = ui.host.shadowRoot;
+  const s = visualViewport.scale || 1;
+  ui.fit({ w: innerWidth * s, h: innerHeight * s, l: 62, r: 62, t: 0, b: 20, z: 1 / s });
+  ui.setSubs({ id: 'en', lang: 'en', label: '英語', cues: cues(0) }, { id: 'ja', lang: 'ja', label: '日本語', cues: cues(1) }, { list: [], audio: [] });
+  ui.open();
+  root.querySelector('.wrap').classList.remove('bars');
+}
 let go = null;
 for (const n of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click']) addEventListener(n, (e) => {
   e.stopImmediatePropagation();
   if (n === 'touchend' && go) go();
 }, { capture: true });
-const stop = async (step, name, flat) => {
+let step = 0;
+const stop = async (name, flat) => {
   const r = root.querySelector('.again').getBoundingClientRect();
-  // 左下のボタンより右は、ぜんぶ黒いはず(いちばん下の、iPhone の白い横棒は除く)
-  const dark = [r.right + 6, 0, innerWidth, innerHeight * 0.92];
+  // 左下のボタンより右は、ぜんぶ黒いはず(上のほうの短い知らせと、いちばん下の iPhone の白い横棒は除く)
+  const dark = [r.right + 6, innerHeight * 0.4, innerWidth, innerHeight * 0.93];
   // 光っているボタンの、字にも絵にもかからない細い縦の帯は、上から下まで同じ色のはず
   const strip = [r.left + r.width * 0.13, r.top + r.height * 0.2, r.left + r.width * 0.16, r.top + r.height * 0.8];
-  window.__r = { pass: step, fail: [], step, name, iw: innerWidth, scale: visualViewport.scale, dark: [dark], flat: flat ? [strip] : [] };
+  window.__r = { pass: ++step, fail: [], step, name, of: 5, iw: innerWidth, scale: visualViewport.scale, dark: [dark], flat: flat ? [strip] : [] };
   await new Promise((ok) => (go = ok));
   go = null;
 };
 (async () => {
   for (let i = 0; i < 100 && innerWidth < innerHeight; i++) await wait(100); // 横向きになるまで
   await wait(600);
-  const s = visualViewport.scale || 1;
-  ui.fit({ w: innerWidth * s, h: innerHeight * s, l: 62, r: 62, t: 0, b: 20, z: 1 / s });
-  ui.setSubs({ id: 'en', lang: 'en', label: '英語', cues: cues(0) }, { id: 'ja', lang: 'ja', label: '日本語', cues: cues(1) }, { list: [], audio: [] });
-  ui.open();
-  const wrap = root.querySelector('.wrap');
-  // 字幕を出す → もう一度(頭に戻るので字幕が消える)→ ゆっくり(ボタンが光るのと同時に消える)→ 文の終わり(ボタンが戻るのと同時に消える)
-  const round = async (k) => {
+  // 「ゆっくり」: ボタンが光ってから、間をおかず・少しおいて、字幕が消える
+  for (const [k, gap] of [[0, 0], [1, 17], [2, 40], [3, 80]]) {
+    make();
     T.t = k * 3 + 2;
-    wrap.classList.toggle('bars', k % 3 === 1);
-    await wait(260);
+    await wait(500);
     ui.again();
-    await wait(1000);
-    T.t = k * 3 + 2;
-    await wait(200);
+    await wait(950);
+    T.t = k * 3 + 2.4;
+    await wait(500);
     ui.again();
-    await wait(200);
-  };
-  const end = async (k) => {
+    if (gap) await wait(gap);
+    ui.tick();
+    await wait(90);
+    freeze();
+    await wait(300);
+    await stop('光ってから ' + gap + ' ミリ秒で消える', true);
+  }
+  // 文の終わり: ボタンが元に戻るのと同時に、字幕が消える
+  make();
+  for (let k = 4; k < 7; k++) {
     T.t = k * 3 + 2;
+    await wait(300);
+    ui.again();
+    await wait(950);
+    ui.again();
+    T.t = k * 3 + 2.4;
     await wait(700);
     T.t = k * 3 + 3.3;
-    await wait(200);
-  };
-  for (let k = 0; k < 6; k++) {
-    await round(k);
-    await end(k);
+    ui.tick();
+    await wait(90);
   }
-  wrap.classList.remove('bars');
-  await wait(1200);
-  await stop(1, '文が終わって消えたあと');
-  await round(8);
-  wrap.classList.remove('bars');
-  await wait(1200);
-  await stop(2, '「ゆっくり」で頭に戻ったところ', true);
+  freeze();
+  await wait(300);
+  await stop('文が終わって消える');
 })();
 </script>
 </body></html>
