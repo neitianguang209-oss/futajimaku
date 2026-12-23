@@ -43,7 +43,13 @@
     }
     caps([]);
 
+    const rays = []; // 公式の出演者の一覧(届いた順)
     L.hear((m) => {
+      if (m.k === 'xray') {
+        rays.push(m);
+        if (rays.length > 4) rays.shift();
+        return;
+      }
       if (m.k !== 'subs' || !Array.isArray(m.list)) return;
       if (m.len && m.len < 300000) return; // 予告編
       caps(m.list);
@@ -310,6 +316,24 @@
       },
       // 生中継(長さが決まっておらず、字幕の一覧も無い)は、ふつうに見てもらう
       auto: () => (now ? !!now.r || now.v.duration !== Infinity : null),
+      // 公式の出演者の一覧(届いていれば)。list=「俳優: 役名」、at(秒)=そのとき画面にいる人の役名
+      people() {
+        const id = now && now.r && now.r.id;
+        const x = rays.find((m) => id && m.q.includes(id)) || (rays.length === 1 && res.size < 2 ? rays[0] : null);
+        if (!x || !Object.keys(x.who).length) return null;
+        const role = (i) => (x.who[i] ? x.who[i][1] || x.who[i][0] : '');
+        return {
+          list: Object.values(x.who).map(([a, r]) => a + (r ? ': ' + r : '')).slice(0, 80),
+          at(t) {
+            let p = null;
+            for (const o of x.on) {
+              if (o[0] > t * 1000) break;
+              p = o;
+            }
+            return p ? [...new Set(p[1].map(role))].filter(Boolean).join(', ') : '';
+          },
+        };
+      },
       // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
       orig() {
         const xs = audioNow();
@@ -378,7 +402,7 @@
       diag() {
         const v = now && now.v;
         const r = now && now.r;
-        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
+        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 出演者: rays.map((x) => Object.keys(x.who).length + '人・' + x.on.length + '回・' + x.size + '字').join(' ') || 'なし', 理由: r && r.bad };
       },
     };
   };

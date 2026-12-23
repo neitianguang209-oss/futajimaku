@@ -1,6 +1,9 @@
-// ふたじまく Edge Function: AI(Gemini)に頼む2つの仕事だけをする。
-//   explain … 字幕の中で押した言葉が、その場面でどういう意味かを短く返す
-//   yaku    … 日本語の字幕が無い動画のセリフを、前後の流れをふまえて訳す(できた文から順に返す)
+// ふたじまく Edge Function: AI(Gemini)に頼む仕事だけをする。
+//   explain          … 字幕の中で押した言葉が、その場面でどういう意味かを短く返す
+//   yaku             … 日本語の字幕が無い動画のセリフを、前後の流れをふまえて訳す(できた文から順に返す)
+//   yaku + to:'who'  … だれのセリフかを当てる(step:'cast' は登場人物の一覧、step:'lines' は1つずつの話し手)
+//   yaku + to:'easy' … 英語のセリフを、やさしい英語に言いかえる
+//   (to で分けるのは、iPhone に入れてあるアプリが、AI への頼みごとを explain と yaku の2つの名前でしか通さないため)
 // 合言葉の鍵(jibun_access)を確かめてから動く。同じ頼みには futa_cache の控えを返す。
 // キーは同じ Supabase の中の、あさよみ用の Gemini のキー(asayomi_secret.gemini_key)を借りる。
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
@@ -47,11 +50,22 @@ async function gemini() {
   return setup;
 }
 
-type Ask = { system: string; text: string; max: number; json?: boolean };
+type Ask = { system: string; text: string; max: number; json?: boolean; think?: 'LOW' | 'MEDIUM' | 'HIGH' };
+
+// 断られたときの中身。day=1日の回数を使い切った、wait=あと何ミリ秒待てばよいか
+class Refused extends Error {
+  constructor(m: string, public status: number, public day = false, public wait = 0) {
+    super(m);
+  }
+}
+async function refused(model: string, r: Response) {
+  const t = await r.text().catch(() => '');
+  return new Refused(`${model} ${r.status}${/PerDay/i.test(t) ? '(1日の上限)' : /PerMinute/i.test(t) ? '(1分の上限)' : ''}`, r.status, /PerDay/i.test(t), (+(/"retryDelay":\s*"([\d.]+)s"/.exec(t)?.[1] || 0)) * 1000);
+}
 
 // 1つのモデルに頼む。文字が届くたびに onText へ渡す
 async function call(model: string, key: string, q: Ask, signal: AbortSignal, onText: (s: string) => void) {
-  const gc: Record<string, unknown> = { maxOutputTokens: q.max, thinkingConfig: { thinkingLevel: 'LOW' } };
+  const gc: Record<string, unknown> = { maxOutputTokens: q.max, thinkingConfig: { thinkingLevel: q.think || 'LOW' } };
   if (q.json) gc.responseMimeType = 'application/json';
   const send = () =>
     fetch(`${GEMINI}models/${model}:streamGenerateContent?alt=sse`, {
@@ -65,7 +79,7 @@ async function call(model: string, key: string, q: Ask, signal: AbortSignal, onT
     delete gc.thinkingConfig; // 考える量の設定を受け付けないモデル
     r = await send();
   }
-  if (!r.ok || !r.body) throw new Error(`${model} ${r.status}`);
+  if (!r.ok || !r.body) throw await refused(model, r);
   const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
   while (true) {
@@ -116,8 +130,8 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
       clearTimeout(end);
       clearTimeout(timer);
       ctrl.abort();
-      console.log('explain:', why.join(' | '), s);
-      reject(new Error(/429|503/.test(why.join(' ')) ? 'AI が混み合っています' : 'いまは説明を出せません'));
+      console.log('ai:', why.join(' | '), s);
+      reject(new Error(/429|503/.test(why.join(' ')) ? 'AI が混み合っています' : 'いまは AI につながりません'));
     };
     const start = () => {
       clearTimeout(timer);
@@ -270,6 +284,388 @@ async function yaku(b: any, emit: (o: Line) => void) {
   return n ? '' : /429|503/.test(why.join(' ')) ? 'AI が混み合っています' : '訳が返ってきませんでした';
 }
 
+/* ---------- 時間のかかる仕事 ---------- */
+
+// 裏側は、起きてから150秒で止められる。長い仕事は、その前に切り上げる
+const BORN = Date.now();
+const limit = () => Date.now() + Math.min(118_000, Math.max(60_000, BORN + 145_000 - Date.now()));
+
+const nap = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// deno-lint-ignore no-explicit-any
+const cached = async (ck: string): Promise<any> => (await db.from('futa_cache').select('data').eq('key', ck).maybeSingle()).data?.data;
+const keep = async (ck: string, data: unknown) => void (await db.from('futa_cache').upsert({ key: ck, data, at: new Date().toISOString() }));
+
+// 1分を超えることのある仕事。アプリは90秒で待つのをやめるので、68秒たったら { wait: 1 } を返し、もう一度聞きに来てもらう。
+// 作っているあいだは控えの場所に「作業中」の印を付ける。裏側ごと止められて印が動かなくなったら、次に聞かれたときに作り直す
+// deno-lint-ignore no-explicit-any
+async function job(ck: string, make: () => Promise<any>, stale?: (d: any) => Promise<boolean>) {
+  const end = Date.now() + 68_000;
+  let d = await cached(ck);
+  if (d && !d.run && !(await stale?.(d))) return d;
+  if (!d?.run || Date.now() - d.run > 26_000) {
+    const old = d && !d.run ? d : null;
+    let last: Promise<void> = keep(ck, { run: Date.now() });
+    await last;
+    const beat = setInterval(() => (last = keep(ck, { run: Date.now() }).catch(() => {})), 8000);
+    // 印を書いている途中なら、それが済んでから答えを書く(あとから届いた印で、答えを消さないように)
+    const done = async (v: unknown) => {
+      clearInterval(beat);
+      await last;
+      if (v) await keep(ck, v);
+      else await db.from('futa_cache').delete().eq('key', ck);
+    };
+    const work = make().then(
+      async (r) => (await done(r), r),
+      async (e) => (console.log('job:', ck.slice(0, 24), msg(e)), await done(old), old || { error: msg(e) }),
+    );
+    // deno-lint-ignore no-explicit-any
+    (globalThis as any).EdgeRuntime?.waitUntil?.(work);
+    return (await Promise.race([work, nap(end - Date.now()).then(() => null)])) || { wait: 1 };
+  }
+  while (Date.now() < end) {
+    await nap(1500);
+    d = await cached(ck);
+    if (!d) return { error: 'いまは分かりませんでした' };
+    if (!d.run) return d;
+    if (Date.now() - d.run > 26_000) break;
+  }
+  return { wait: 1 };
+}
+
+/* ---------- だれのセリフか ---------- */
+
+// 大きいモデルのほうがよく当たるが、ただで使えるのは1日に20回ずつ。朝の配信(あさよみ)が使う3.8は、使わずに残しておく
+const BIG = ['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.7-flash'];
+// 断られたモデルは、しばらく休ませる(頼んでも断られるだけなので)。ほかの呼び出しとも分け合う
+const REST = 'rest1';
+let tired: Record<string, number> = {};
+async function awake(list = BIG) {
+  tired = { ...tired, ...((await cached(REST)) || {}) };
+  return list.filter((m) => !(tired[m] > Date.now()));
+}
+async function tire(model: string, e: unknown) {
+  if (!(e instanceof Refused)) return;
+  const now = Date.now();
+  const reset = new Date(now);
+  reset.setUTCHours(8, 5, 0, 0); // 回数が戻るのは、日本の17時ごろ
+  if (+reset <= now) reset.setUTCDate(reset.getUTCDate() + 1);
+  tired[model] = e.day ? +reset : now + (e.status === 429 ? Math.max(e.wait, 40_000) : e.status === 503 ? 120_000 : 600_000);
+  await keep(REST, { ...((await cached(REST)) || {}), [model]: tired[model] });
+}
+async function ask(model: string, q: Ask, limit: number) {
+  const { key } = await gemini();
+  if (!key) throw new Error('AI のキーがありません');
+  let out = '';
+  await call(model, key, q, AbortSignal.timeout(limit), (s) => (out += s));
+  return out;
+}
+// 大きいモデルに、順に頼む。ok を通った答えだけを受け取る。全部だめなら null。1つだめだったら missed を呼ぶ
+async function big<T>(q: Ask, end: number, ok: (s: string) => T | null, missed?: () => void, list = BIG) {
+  for (const m of await awake(list)) {
+    if (end - Date.now() < 25_000) break;
+    try {
+      const v = ok(await ask(m, q, end - Date.now()));
+      if (v) return v;
+      console.log('who:', m, '読めない答え');
+    } catch (e) {
+      console.log('who:', m, msg(e));
+      await tire(m, e);
+    }
+    missed?.();
+  }
+  return null;
+}
+// 小さいモデルに頼む。混んでいたら、もう1つの小さいモデルへ
+async function small<T>(q: Ask, end: number, ok: (s: string) => T | null, first = 0) {
+  for (let k = first; k < first + 5 && end - Date.now() > 12_000; k++) {
+    const m = FAST[k % 2];
+    try {
+      const v = ok(await ask(m, q, end - Date.now()));
+      if (v) return v;
+      console.log('who:', m, '読めない答え');
+    } catch (e) {
+      console.log('who:', m, msg(e));
+      await nap(1500);
+    }
+  }
+  return null;
+}
+
+const CAST = [
+  'あなたは、映画・ドラマの台本を起こす人です。1本の作品の字幕を、はじめから終わりまで渡します(「|」の右は日本語の字幕、「--- 秒あく ---」は間や場面の変わり目)。',
+  'まず頭の中で場面ごとに「だれがその場にいて、だれがどのセリフを言っているか」をたどり、そのうえで、セリフを話している人を全部そろえた一覧を作ってください。',
+  '気をつけること:',
+  '- 名前を呼ばれている人は聞き手。呼ばれた直後に答えた人が、その名前の人。行の頭の [Dana] のような名札は、画面に映っていない人が話すときの印で、その行の話し手の名前。',
+  '- 呼び名だけ出てくる人(「船長」「ママ」など)と、名前で出てくる人が、同じ人でないか確かめて1人にまとめる。反対に、別々の人を1人にまとめない。',
+  '- 話題に出るだけで話していない人は入れない。名前の出ない脇役は役目で書く(店員、警官、無線の声)。',
+  '- 作品名で本当に知っている作品なら、その知識も使う。「参考」に役名の説明が付いていれば、名前の書き方はそれに合わせる。ただし参考は別の作品のこともある。食いちがうときは字幕の中身を信じる。',
+  '- はじめ正体が隠れている人は、分かる前と後を分けて2人として書く(「覆面の男」と、本当の名前)。',
+  '書くこと:',
+  '- name: 画面に出す呼び名。作品の中でいちばんよく呼ばれている下の名前など1語を、日本語の字幕と同じ書き方で。名前が分からない人は役目を短く。',
+  '- full: もとの言葉での名前(分かるところまで)。',
+  '- who: どういう人か。20字くらいで、仕事や、ほかの人との関係。物語のはじめのほうで分かることだけ。正体・裏切り・生死・結末は書かない。',
+  '- hint: だれのセリフかを見分ける手がかり(口調・一人称・立場・その人しか知らないこと・よく話す相手)。60字くらい。',
+  '- tags: その人を指す名札の中の文字。',
+  'よく話す人から順に、24人まで。答えは JSON だけ: {"cast":[{"n":1,"name":"","full":"","who":"","hint":"","tags":[""]}]}',
+].join('\n');
+
+const WHO = [
+  'あなたは、映画・ドラマの字幕から台本を起こす人です。字幕の1行ごとに、話している人の番号を付けてください。',
+  '渡す物: 人の一覧と、番号つきの字幕。「|」の右は、同じ所の日本語の字幕。「--- 秒あく ---」は、間や場面の変わり目の目安。「--- 画面: 〇〇 ---」があれば、そこから画面に映っている人。',
+  '考え方:',
+  '- 行の頭の [Dana] のような名札は、画面に映っていない人が話すときの印。その行は、その人で決まり。名札の無い行は、ふつう画面に映っている人。',
+  '- 名前を呼ばれた人は聞き手であって、話し手ではない。直後に答えた人が、その名前の人であることが多い。',
+  '- 問いと答え、頼みと返事、話の中身(その人しか知らないこと・その人の仕事)、口調(日本語字幕の 俺・私・敬語・子どもの言い方)から考える。',
+  '- 文の途中で切れて次の行へ続くときは、同じ人。交互に話しているとは限らず、同じ人が何行も続くことも多い。',
+  '- 電話の場面では、相手の声が字幕に無いことがある。そのときは、ずっと同じ人。',
+  '- 一覧のだれでもない人が話しているときは、番号の代わりに +役目 を書く(例: +店員)。',
+  '- 迷うときは、番号のあとに ? を付ける。まったく分からないときは 0。',
+  '書き方: 場面が変わるごとに、まず「# その場にいる人の番号 / どんな場面か(15字)」を1行書き、続けて、その場面の行を「行の番号 人の番号」で1行ずつ書く。頼まれた行を全部、順に。ほかには何も書かない。',
+  '例:',
+  '# 1,2,5 / 台所で朝ごはん',
+  '0 2',
+  '1 1',
+  '2 5?',
+].join('\n');
+
+type Person = { n: number; name: string; full: string; who: string; hint: string; tags: string[] };
+
+const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+
+function readCast(s: string): Person[] | null {
+  let xs = readObj(s)?.cast;
+  if (!Array.isArray(xs)) {
+    // 途中で切れていても、書けている人までは使う
+    xs = [...s.matchAll(/\{[^{}]*\}/g)].map((m) => readObj(m[0])).filter((x) => x?.name);
+  }
+  const out: Person[] = [];
+  for (const x of xs) {
+    const name = cut(x?.name, 24).replace(/[（(][^）)]*[）)]/g, '').replace(/[（）()?？]/g, '').trim().slice(0, 14);
+    if (!name || out.length >= 32) continue;
+    let nm = name;
+    for (let k = 2; out.some((y) => y.name === nm); k++) nm = name + k; // 「店員」が2人いる、など
+    out.push({ n: out.length + 1, name: nm, full: cut(x.full, 60), who: cut(x.who, 60), hint: cut(x.hint, 160), tags: (Array.isArray(x.tags) ? x.tags : []).map((t: unknown) => cut(t, 40).replace(/^[[(（［]|[\])）］]$/g, '')).filter(Boolean).slice(0, 6) });
+  }
+  return out.length > 1 ? out : null;
+}
+const castText = (c: Person[]) => c.map((x) => `${x.n} ${x.name}${x.full && x.full !== x.name ? ' (' + x.full + ')' : ''} — ${x.who}${x.hint ? '。' + x.hint : ''}${x.tags.length ? '。名札: ' + x.tags.join(', ') : ''}`).join('\n');
+
+// 作品の登場人物の説明を、日本語版ウィキペディアから借りる(名前の書き方と、人どうしの関係の手がかりにするだけ)。無くても困らない
+async function wiki(title: string, series: boolean) {
+  const end = AbortSignal.timeout(9000);
+  const get = async (lang: string, p: Record<string, string>) => {
+    const u = `https://${lang}.wikipedia.org/w/api.php?` + new URLSearchParams({ format: 'json', formatversion: '2', ...p });
+    for (let k = 0; ; k++) {
+      const r = await fetch(u, { headers: { 'User-Agent': 'futajimaku/1.0 (personal subtitle reader)' }, signal: end });
+      const j = r.ok ? await r.json() : (await r.body?.cancel(), null);
+      if (j && !/busy|ratelimited|maxlag/.test(j.error?.code || '')) return j;
+      if (k > 1) return {};
+      await nap(1500);
+    }
+  };
+  const page = async (t: string) => {
+    const s = (await get('ja', { action: 'parse', prop: 'sections', redirects: '1', page: t })).parse;
+    // deno-lint-ignore no-explicit-any
+    const hit = (s?.sections || []).filter((x: any) => /^(主な|主要|おもな)?(登場人物|キャスト|出演)/.test(x.line)).slice(0, 1);
+    if (!hit.length) return '';
+    const w = (await get('ja', { action: 'parse', prop: 'wikitext', redirects: '1', section: hit[0].index, page: s.title })).parse?.wikitext || '';
+    let t2 = w.replace(/<!--[\s\S]*?-->|<ref[^>]*\/>|<ref[\s\S]*?<\/ref>/g, '').replace(/\{\{仮リンク\|([^|}]+)[^}]*\}\}/g, '$1');
+    for (let k = 0; k < 3; k++) t2 = t2.replace(/\{\{[^{}]*\}\}/g, '');
+    return `(${s.title})\n` + t2.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/'{2,}|<[^>]+>/g, '').replace(/\n{2,}/g, '\n').slice(0, 9000);
+  };
+  try {
+    const name = title.replace(/\s*[（(［\[【].*$/, '').trim();
+    if (name.length < 2) return '';
+    const like = (t: string) => {
+      const [a, b] = [plain(t.replace(/\s*[（(].*$/, '')), plain(name)];
+      return a.length > 1 && (a === b || (b.length > 4 && a.includes(b)) || (a.length > 4 && b.includes(a)));
+    };
+    if (/[ぁ-んァ-ヶ一-龠]/.test(name)) {
+      // 同じ名前の本などがあるときは、(映画)や(テレビドラマ)の付いたページが本命
+      for (const t of [name + (series ? ' (テレビドラマ)' : ' (映画)'), name]) {
+        const s = await page(t);
+        if (s) return s;
+      }
+      const r = await get('ja', { action: 'query', list: 'search', srlimit: '5', srnamespace: '0', srsearch: name + (series ? ' ドラマ 登場人物' : ' 映画 登場人物') });
+      // deno-lint-ignore no-explicit-any
+      const t = (r.query?.search || []).map((x: any) => x.title).find(like);
+      return t ? await page(t) : '';
+    }
+    // 英語の題は、英語版で探してから、対になる日本語の記事へ
+    const r = await get('en', { action: 'query', generator: 'search', gsrlimit: '5', gsrnamespace: '0', gsrsearch: name + (series ? ' TV series' : ' film'), prop: 'langlinks', lllang: 'ja', lllimit: '50' });
+    // deno-lint-ignore no-explicit-any
+    const t = (r.query?.pages || []).sort((a: any, b: any) => a.index - b.index).find((x: any) => like(x.title) && x.langlinks?.length);
+    return t ? await page(t.langlinks[0].title) : '';
+  } catch {
+    return '';
+  }
+}
+
+// deno-lint-ignore no-explicit-any
+const head = (b: any) => `作品: ${cut(b.title, 160) || '(題は不明)'} ${cut(b.part, 120)}`.trim();
+const long = (v: unknown, n: number) => String(v ?? '').slice(0, n);
+
+// 1) 台本の全部から、話している人の一覧を作る。ここを取りちがえると全部の行がくずれるので、小さいモデルでは作らない
+//    (試したら、小さいモデルの一覧では、名前の当たりが5割ほどに落ちた)。大きいモデルが使えないときは、何秒後に来ればよいかを返す
+// deno-lint-ignore no-explicit-any
+async function whoCast(b: any) {
+  const id = cut(b.id, 60);
+  const text = long(b.text, 400_000);
+  if (!id || text.length < 200) throw new Error('台本がありません');
+  const show = b.part && b.title ? 'wh1:show:' + (await sha256(plain(cut(b.title, 160)))).slice(0, 40) : ''; // 続きもの
+  const ck = `wh1:${id}:cast`;
+  if (!(await awake()).length && !(await cached(ck))) return { later: Math.ceil((Math.min(...BIG.map((m) => tired[m])) - Date.now()) / 1000) };
+  return await job(ck, async () => {
+    const end = limit();
+    const [ref, past] = await Promise.all([wiki(cut(b.title, 160), !!b.part), show ? cached(show) : null]);
+    const q: Ask = {
+      system: CAST,
+      json: true,
+      max: 40_000,
+      think: +b.n > 700 ? 'MEDIUM' : 'HIGH', // 長い台本を深く考えさせると、時間切れになる
+      text: [
+        head(b),
+        ref ? `=== 参考: 登場人物の説明(先の話も含むので、who には書かない) ===\n${ref}` : '',
+        b.seen ? `=== 参考: 公式の出演者の一覧(役名) ===\n${long(b.seen, 3000)}` : '',
+        past?.cast?.length ? `=== 前の話での呼び名(同じ人なら、同じ name にする) ===\n${past.cast.map((x: Person) => `${x.name}${x.full ? ' (' + x.full + ')' : ''} — ${x.who}`).join('\n')}` : '',
+        `=== 字幕 ===\n${text}`,
+      ].filter(Boolean).join('\n\n'),
+    };
+    // 1行ずつの仕事(下の whoLines)とは、頼む順を変えて、1日の回数を分け合う
+    const cast = await big(q, end - 2000, readCast, undefined, [BIG[1], BIG[0], BIG[2]]);
+    if (!cast) throw new Error('AI が混み合っています');
+    if (show) {
+      const old: Person[] = past?.cast || [];
+      await keep(show, { cast: [...cast.filter((x) => !/\d$/.test(x.name)).map(({ name, full, who }) => ({ name, full, who })), ...old.filter((x) => !cast.some((y) => y.name === x.name))].slice(0, 40) });
+    }
+    return { cast, wiki: !!ref };
+  });
+}
+
+type Mark = { c: number | string; q: boolean };
+// 「行の番号 人の番号」を読む。一覧に無い人は「+店員」
+function readWho(s: string, from: number, to: number, cast: Person[]) {
+  const m = new Map<number, Mark>();
+  for (const l of s.split('\n')) {
+    const x = /^\s*(\d+)\s*[:,]?\s*(?:(\d+)|\+\s*([^?？\s]{1,14})\S*)\s*([?？])?/.exec(l);
+    if (!x) continue;
+    const i = +x[1];
+    if (i < from || i >= to || m.has(i)) continue;
+    const c = x[3] ? cast.find((p) => p.name === x[3])?.n || x[3] : +x[2];
+    if (typeof c === 'number' && c > cast.length) continue;
+    m.set(i, { c, q: !!x[4] });
+  }
+  return m.size >= (to - from) * 0.7 ? m : null;
+}
+
+// 2) 一覧をもとに、頼まれた所の1つずつに、話している人を付ける
+// deno-lint-ignore no-explicit-any
+async function whoLines(b: any) {
+  const id = cut(b.id, 60);
+  const from = Math.max(0, Math.floor(+b.from));
+  const to = Math.floor(+b.upto);
+  const text = long(b.text, 80_000);
+  if (!id || !(to > from) || to - from > 260 || !text) throw new Error('頼み方が変です');
+  const who = await cached(`wh1:${id}:cast`);
+  const cast: Person[] = who?.cast;
+  if (!cast) return { need: 'cast' };
+  // 一覧を作り直したら、前の番号とは合わなくなるので、別の控えにする
+  const ck = `wh1:${id}:${from}-${to}:${(await sha256(castText(cast))).slice(0, 8)}`;
+  return await job(ck, async () => {
+    const end = limit();
+    const q: Ask = {
+      system: WHO,
+      think: 'HIGH',
+      max: 40_000,
+      text: [
+        head(b),
+        `=== 人の一覧 ===\n${castText(cast)}`,
+        b.before ? `=== 直前の流れ(答えない。頭のかっこは、いまのところの見立て) ===\n${long(b.before, 6000)}` : '',
+        `=== 字幕(${from} から ${to - 1} まで全部に付ける) ===\n${text}`,
+        b.after ? `=== このあと(答えない) ===\n${long(b.after, 3000)}` : '',
+      ].filter(Boolean).join('\n\n'),
+    };
+    const read = (s: string) => readWho(s, from, to, cast);
+    const side = small(q, end, read);
+    let more: Promise<Map<number, Mark> | null>[] = [];
+    const call2 = () => void (more.length || (more = [small(q, end, read), small(q, end, read, 1)]));
+    const main = await big(q, end - 2000, read, call2);
+    const n: (number | string)[] = [];
+    let sure = '';
+    if (main) {
+      // 大きいモデルの答えを使い、小さいモデルと食いちがう所には「?」を付ける
+      const s = await Promise.race([side, nap(Math.max(1000, Math.min(25_000, end - Date.now()))).then(() => null)]);
+      for (let i = from; i < to; i++) {
+        const a = main.get(i);
+        const z = s?.get(i);
+        const ok = !!a && !a.q && (!s || (!!z && (z.c === a.c || (typeof z.c === 'string' && typeof a.c === 'string'))));
+        n.push(a ? a.c : 0);
+        sure += ok ? '1' : '0';
+      }
+      return { from, to, n, sure };
+    }
+    // 大きいモデルが使えないときは、小さいモデルに3回頼み、答えが全部そろった所だけを出す
+    // (難しい台本で試したら、3回そろった所は8〜9割が当たり、2回だけの所は半分しか当たらなかった。まちがった名前を出すより、出さない)
+    call2();
+    const xs = (await Promise.all([side, ...more])).filter((x): x is Map<number, Mark> => !!x);
+    if (xs.length < 2) throw new Error('AI が混み合っています');
+    for (let i = from; i < to; i++) {
+      const votes = new Map<number | string, number>();
+      for (const x of xs) {
+        const v = x.get(i);
+        if (v?.c) votes.set(v.c, (votes.get(v.c) || 0) + 1);
+      }
+      const best = [...votes].sort((a, z) => z[1] - a[1])[0];
+      const ok = best && best[1] === xs.length;
+      n.push(ok ? best[0] : 0);
+      sure += ok && best[1] >= 3 ? '1' : '0';
+    }
+    return { from, to, n, sure, lite: Date.now() };
+    // 小さいモデルだけで作った答えは、3時間たって大きいモデルが使えるときに、作り直す
+  }, async (d) => !!d.lite && Date.now() - d.lite > 3 * 3600_000 && (await awake()).length > 0);
+}
+
+/* ---------- やさしい英語 ---------- */
+
+const EASY = (lv: number) =>
+  [
+    'あなたは、英語を学んでいる日本人のために、映画・ドラマの英語の字幕を、やさしい英語に書き直す人です。',
+    lv === 2 ? '読む人の力: 中学校の英語くらい(CEFR A2。よく使う1500語くらい。短い文なら読める)。' : '読む人の力: 高校の英語くらい(CEFR B1。よく使う3000語くらい。ふつうの長さの文なら読める)。',
+    '渡すのは、1本の作品のセリフを順に並べたもの(番号つき)です。その人にはむずかしいセリフだけを、書き直してください。',
+    '- むずかしい単語・熟語・スラング・遠回しな言い方を、その力の人が知っている言葉に替える。長くて入り組んだ文は、短い文に分ける。',
+    '- 意味・気持ち・話し手と相手の関係は変えない。説明や、もとに無いことを足さない。もとのセリフと同じくらいか、短くする。',
+    '- 書き直した文も、その場面で本当に言いそうな、自然な話し言葉の英語にする。同じ人が話している形(I は I のまま)にする。',
+    '- 人や場所の名前、その作品だけの言葉、決まったあいさつは、そのまま残す。',
+    '- その力の人がそのまま読めるセリフは、書き直さない。答えにも入れない。',
+    '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない): {"i":3,"t":"…"}。最後の行に必ず {"end":1} を書く。',
+  ].join('\n');
+
+// deno-lint-ignore no-explicit-any
+async function easy(b: any) {
+  const lines: string[] = (Array.isArray(b.lines) ? b.lines : []).slice(0, 80).map((x: unknown) => cut(x, 400));
+  const lv = +b.level === 2 ? 2 : 1;
+  if (!lines.length) return { items: [] };
+  const title = cut(b.title, 160);
+  const ck = 'ea1:' + (await sha256([lv, title, lines.join('\n')].join('|'))).slice(0, 40);
+  const old = await cached(ck);
+  if (old) return old;
+  const before = (Array.isArray(b.before) ? b.before : []).slice(-4).map((x: unknown) => cut(x, 300));
+  const text = (title ? `作品: ${title}\n` : '') + (before.length ? `=== ここまでの流れ(書き直さない) ===\n${before.join('\n')}\n` : '') + `=== セリフ ===\n${lines.map((x, i) => `${i}: ${x}`).join('\n')}`;
+  const r = await fastest(
+    { system: EASY(lv), text, max: 12_000 },
+    (s) => {
+      if (!/"end"/.test(s)) return null; // 途中で切れた答え
+      const items = s.split('\n').map(readObj).filter((o) => Number.isInteger(o?.i) && lines[o.i] && cut(o.t, 400) && plain(String(o.t)) !== plain(lines[o.i])).map((o) => ({ i: o.i, t: cut(o.t, 400) }));
+      return { items };
+    },
+    9000,
+    45_000,
+  );
+  await keep(ck, r);
+  return r;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
@@ -278,6 +674,9 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     if (b.action === 'explain') return json(await explain(b));
     if (b.action !== 'yaku') return json({ error: 'unknown action' }, 400);
+    if (b.to === 'who') return json(await (b.step === 'cast' ? whoCast(b) : whoLines(b)));
+    if (b.to === 'easy') return json(await easy(b));
+    if (b.to) return json({ error: 'unknown action' }, 400);
     if (!b.stream) {
       const items: Line[] = [];
       const error = await yaku(b, (o) => items.push(o));

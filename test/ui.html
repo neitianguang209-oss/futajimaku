@@ -33,6 +33,7 @@
     save: async (x) => (saved.push(x), { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
     native: (n) => n === 'buzz' || log.push('native ' + n), has: () => false, leave: () => log.push('leave'),
     pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), rest: (v) => log.push('rest ' + v),
+    whoNow: () => '(いまの様子)', easy: () => log.push('easy'),
   };
   const ui = FutaUI(ad, env);
   const a = { id: 'en', lang: 'en', label: '英語', cues: FutaCore.parseVtt(EN) };
@@ -47,6 +48,7 @@
   const finger = (n, x, y) => $('.touch').dispatchEvent(new PointerEvent(n, { bubbles: true, clientX: x, clientY: y || 100, pointerId: 1, isPrimary: true }));
   const tap = (x, y) => (finger('pointerdown', x, y), finger('pointerup', x, y));
   const seen = (e) => getComputedStyle(e).display !== 'none';
+  const shut = () => [...root.querySelectorAll('.card.on .ib, .panel.on .ib')].find((x) => x.getAttribute('aria-label') === '閉じる').click();
 
   run(async () => {
     ui.setSubs(a, b, { list: [a, b], audio: [{ label: '英語', on: true }, { label: '日本語' }] });
@@ -319,12 +321,28 @@
     ok('字の大きさ', [ui.host.style.getPropertyValue('--k'), prefs.size], ['1.18', 1.18]);
     btn('黒い地に白い字').click();
     ok('見た目', [$('.wrap').classList.contains('box'), prefs.look], [true, 'box']);
-    const sets = [...root.querySelectorAll('.set')];
-    ok('設定の並び', sets.map((s) => s.querySelector('h4').textContent), ['字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
-    sets[4].querySelectorAll('button')[2].click();
+    const set = (h) => [...root.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === h);
+    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['字の大きさ', '字の見た目', '字の高さ', 'だれのセリフか', '英語のむずかしさ', '明るさ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
+    set('下の段').querySelectorAll('button')[2].click();
     ok('下の段を「なし」に', take(), 'pick b null');
-    sets[5].querySelectorAll('button')[1].click();
+    set('声').querySelectorAll('button')[1].click();
     ok('声を選ぶ', take(), 'audio 日本語');
+    // 明るさ
+    const day = () => $('.wrap').classList.contains('day');
+    const ink = (q) => getComputedStyle($(q)).backgroundColor;
+    btn('ダーク').click();
+    const dark = [day(), ink('.panel'), prefs.light];
+    btn('ライト').click();
+    ok('明るさを選ぶ', [dark, [day(), ink('.panel'), ink('.card'), prefs.light]], [[false, 'rgb(24, 24, 26)', 'dark'], [true, 'rgb(255, 255, 255)', 'rgb(255, 255, 255)', 'light']]);
+    btn('自動').click();
+    ok('自動は、端末に合わせる', day(), matchMedia('(prefers-color-scheme: light)').matches);
+    env.look = () => 'dark'; // アプリ全体の明るさを受け取れる、新しいアプリ
+    env.setLook = (v) => (env.look = () => v, log.push('look ' + v));
+    btn('ライト').click();
+    ok('新しいアプリでは、アプリに頼む', [day(), take()], [true, 'look light']);
+    env.look = null;
+    btn('自動').click();
+    take();
     btn('字幕の画面をいったんどける').click();
     ok('サイトのボタンを使う=引っ込む', [ui.host.classList.contains('rest'), $('.note').textContent, take()], [true, '字幕の画面に戻る', 'rest true']);
     go(12.5);
@@ -385,6 +403,169 @@
     const none = lb();
     go(4);
     ok('自動の訳の、音の説明と( )', [none, lb()], ['', '彼は(たぶん)来る']);
+
+    // だれのセリフか
+    const N = [
+      { s: 1, e: 3, t: 'Are you ready?' },
+      { s: 3, e: 5, t: '- I was born ready.\n- Good.' },
+      { s: 6, e: 8, t: '[Dana] Stop!' },
+      { s: 9, e: 10, t: '[man 1] Who is there?' },
+      { s: 11, e: 12, t: '♪ La la ♪' },
+      { s: 13, e: 14, t: 'Nobody.' },
+      { s: 200, e: 201, t: 'I am the king.' },
+    ];
+    const NJ = [{ s: 1, e: 3, t: '準備は？' }, { s: 3, e: 5, t: '－ いつでも\n－ よし' }, { s: 6, e: 8, t: '（デーナ）止まれ' }, { s: 9, e: 10, t: '誰だ？' }];
+    const cast = [{ n: 1, name: 'ジョン', full: 'John Carter', who: '町の刑事', tags: ['John'] }, { n: 2, name: 'デイナ', full: 'Dana Reed', who: 'ジョンの相棒', tags: [] }, { n: 3, name: '王', full: 'The King', who: '国の王', tags: [] }];
+    const said = { '0|0': { c: 1 }, '1|0': { c: 2 }, '1|1': { c: 1, q: true }, '2|0': { c: 1 }, '3|0': { c: 1 }, '5|0': { c: '店員' }, '6|0': { c: 3 } };
+    const top = (xs) => xs.map((t) => (go(t), la()));
+    prefs.hint = 9;
+    ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
+    ok('名札だけのとき', [...top([2, 4, 6.5, 9.5]), lb(), seen(btn('登場人物'))], ['Are you ready?', '- I was born ready.\n- Good.', '（Dana）Stop!', '（男1）Who is there?', '誰だ？', false]);
+    ui.setWho({ cast, at: said });
+    ok('名前が届いたら、すぐ出る', la(), '（男1）Who is there?');
+    ok('セリフの左に名前(名札が先・名前の無い札は隠したまま・歌には付けない)', top([2, 4, 6.5, 9.5, 11.5, 13.5]), ['（ジョン）Are you ready?', '（デイナ）I was born ready.\n（ジョン？）Good.', '（デイナ）Stop!', '（男1）Who is there?', '♪ La la ♪', '（店員）Nobody.']);
+    const tint = (n) => getComputedStyle(root.querySelectorAll('.nm')[n]).color;
+    go(4);
+    ok('人ごとに色がちがう', tint(0) !== tint(1), true);
+    ok('下の段は、そのまま', lb(), '－ いつでも\n－ よし');
+    [...$('.seg').children][2].click();
+    const low = [2, 4, 6.5].map((t) => (go(t), lb()));
+    [...$('.seg').children][0].click();
+    ok('日だけのときは、下の段の頭に', low, ['（ジョン）準備は？', '（デイナ）いつでも\n（ジョン？）よし', '（デーナ）止まれ']);
+
+    // 名前を押す
+    T.play = true;
+    go(2);
+    take();
+    root.querySelector('.nm').click();
+    ok('名前を押すと、止まって、どんな人かが出る', [take(), $('.card').classList.contains('on'), $('.card h3').textContent, $('.card p').textContent], ['pause', true, 'ジョンJohn Carter', '町の刑事']);
+    btn('閉じる').click();
+    ok('閉じると続きから(名前)', [take(), $('.card').classList.contains('on')], ['play', false]);
+    go(4);
+    root.querySelectorAll('.nm')[1].click();
+    ok('自信の無い所は、そう書く', /「？」は/.test($('.card .tip').textContent), true);
+    [...root.querySelectorAll('.w')][0].click();
+    ok('名前のあとに単語を押せる(つながらない)', [$('.card h3').textContent.slice(0, 1), root.querySelectorAll('.w.sel').length], ['I', 1]);
+    await sleep(30);
+    const ws = [...root.querySelectorAll('.w')];
+    ws.find((w) => w.textContent === 'ready').click();
+    ws.find((w) => w.textContent === 'Good').click();
+    ok('となりの人の語とは、つなげない', root.querySelectorAll('.w.sel').length, 1);
+    await sleep(30);
+    btn('閉じる').click();
+    take();
+    go(2);
+    root.querySelector('.nm').click();
+    btn('登場人物を見る').click();
+    const people = () => [...root.querySelectorAll('.pp b')].map((x) => x.textContent);
+    ok('登場人物は、いままでに話した人だけ', [$('.ph').textContent, people()], ['登場人物', ['ジョン']]);
+    take();
+    shut();
+    ok('閉じると続きから(登場人物)', take(), 'play');
+    go(13.5);
+    btn('登場人物').click();
+    ok('先の人は出さない', people(), ['ジョン', 'デイナ']);
+    go(200.5);
+    btn('登場人物').click();
+    ok('いまの場面と、それより前に分ける', [...root.querySelectorAll('.set')].map((x) => [x.querySelector('h4').textContent, [...x.querySelectorAll('b')].map((y) => y.textContent)]), [['いまの場面', ['王']], ['ここまでに出た人', ['ジョン', 'デイナ']]]);
+    btn('字幕の一覧').click();
+    ok('一覧にも名前', [...root.querySelectorAll('.row')].slice(0, 3).map((x) => x.firstChild.textContent.trim()), ['（ジョン）Are you ready?', '（デイナ）I was born ready. （ジョン？）Good.', '（デイナ）Stop!']);
+    take();
+    btn('設定').click();
+    ok('いまの様子を添える', /\(いまの様子\)$/.test(set('だれのセリフか').querySelector('p').textContent), true);
+    btn('出さない').click();
+    ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ }); // 「もう一度入れて」と頼まれた、まわりの仕事
+    ui.setWho({ cast, at: said });
+    ok('名前を出さない', [prefs.who, take(), ...top([2, 6.5]), seen(btn('登場人物'))], [false, 'again', 'Are you ready?', 'Stop!', false]);
+    set('だれのセリフか').querySelector('button').click();
+    ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
+    ui.setWho({ cast, at: said });
+    ok('また出す', top([2]), ['（ジョン）Are you ready?']);
+    shut();
+    // 単語を見ている間に名前が届いても、選んだ語はそのまま
+    ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
+    go(4);
+    [...root.querySelectorAll('.w')].find((w) => w.textContent === 'Good').click();
+    ui.setWho({ cast, at: said });
+    ui.tick();
+    ok('単語を見ている間は、名前を入れない', [la(), root.querySelector('.w.sel').textContent], ['- I was born ready.\n- Good.', 'Good']);
+    shut();
+    ui.tick();
+    ok('閉じたら入る', la(), '（デイナ）I was born ready.\n（ジョン？）Good.');
+    // 登場人物を開いたまま画面を閉じても、勝手に流さない
+    T.play = true;
+    root.querySelector('.nm').click();
+    btn('登場人物を見る').click();
+    take();
+    ui.close();
+    ok('開いたまま画面を閉じても、再生しない', take(), '');
+    ui.open();
+    T.play = true;
+
+    // やさしい英語
+    const H = [
+      { s: 1, e: 3, t: "I've been meaning to tell you" },
+      { s: 3.1, e: 5, t: 'something for a while.' },
+      { s: 6, e: 8, t: '- Spit it out.\n- Fine.' },
+      { s: 9, e: 10, t: 'Okay.' },
+    ];
+    const HJ = [{ s: 1, e: 3, t: '前から言おうと' }, { s: 3.1, e: 5, t: '思ってたんだけど' }, { s: 6, e: 8, t: '－ 言って\n－ 分かった' }, { s: 9, e: 10, t: 'よし' }];
+    const easy = { '0|0': { j: 1, t: 'I want to tell you something.' }, '2|0': { j: 2, t: 'Just say it.' } };
+    ui.setSubs({ ...a, cues: H }, { ...b, cues: HJ });
+    ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 1 }, '2|0': { c: 2 }, '2|1': { c: 1 } } });
+    go(2);
+    T.play = true;
+    ui.setEasy(easy);
+    ok('やさしい言い方(2枚にまたがる文は、1枚にまとめて出す)', [la(), lb(), (go(4), la()), lb(), (go(6.5), la()), (go(9.5), la())], ['（ジョン）I want to tell you something.元', '前から言おうと', '（ジョン）I want to tell you something.元', '思ってたんだけど', '（デイナ）Just say it.元\n（ジョン）Fine.', 'Okay.']);
+    go(4);
+    take();
+    btn('もう一度').click();
+    ok('もう一度は、まとめた文の頭から', take(), 'seek 0.88,play');
+    await sleep(520);
+    go(6);
+    take();
+    go(4);
+    btn('もとのセリフを見る').click();
+    ok('「元」を押すと、もとのセリフ', [take(), $('.card h3').textContent, $('.card .say').textContent], ['pause', 'もとのセリフ', "I've been meaning to tell you something for a while."]);
+    [...root.querySelectorAll('.card .w')].find((w) => w.textContent === 'meaning').click();
+    await sleep(30);
+    ok('もとのセリフの単語も押せる', [take(), $('.card h3').textContent], ["explain meaning｜I've been meaning to tell you something for a while.｜前から言おうと 思ってたんだけど", 'meaning']);
+    ui.setEasy(null);
+    ok('カードを開いているあいだは、差し替えない', la(), '（ジョン）I want to tell you something.元');
+    btn('閉じる').click();
+    go(4);
+    ok('閉じたら差し替わる', la(), '（ジョン）something for a while.');
+    ui.setEasy(easy);
+    go(4);
+    btn('この文を保存').click();
+    await sleep(30);
+    ok('保存には、もとのセリフも添える', [saved[saved.length - 1].line, saved[saved.length - 1].note], ['I want to tell you something.', "もとのセリフ: I've been meaning to tell you something for a while."]);
+    btn('設定').click();
+    take();
+    btn('中学くらい').click();
+    ok('むずかしさを選ぶ', [prefs.easy, take()], [2, 'easy']);
+    set('英語のむずかしさ').querySelector('button').click();
+    shut();
+    ui.setSubs({ ...a, lang: 'ko', cues: H }, null);
+    btn('設定').click();
+    ok('英語でないときは、むずかしさを出さない', !!set('英語のむずかしさ'), false);
+    shut();
+
+    // 単語の案内は、まだ押したことが無い人にだけ
+    const U2 = FutaUI(ad, { ...env, prefs: () => ({ hint: 0 }), savePrefs: (p) => log.push('hint ' + p.hint) });
+    T.t = 0.2;
+    U2.setSubs(a, b);
+    U2.open();
+    take();
+    T.play = true;
+    T.t = 2;
+    U2.tick();
+    U2.tick();
+    ok('単語の案内は1回だけ', [take(), U2.host.shadowRoot.querySelector('.toast').textContent], ['hint 1', '字幕の単語を押すと、意味が出ます']);
+    U2.host.shadowRoot.querySelector('.w').click();
+    ok('押したら、もう案内しない', take().split(',').pop(), 'hint 9');
+    U2.destroy();
+    take();
 
     // 字幕が片方だけ・無い
     ui.setSubs(a, null);

@@ -12,6 +12,8 @@
       if (m.name === 'dict') return { word: b.word, mean: '(辞書の意味)' };
       if (m.name === 'get') throw new Error('取れません');
       if (m.name === 'cloud') {
+        if (b.to === 'who') return set.who ? set.who(b) : { error: '作りもの' }; // だれのセリフか。頼まれた試験でだけ答える
+        if (b.to === 'easy') return set.easy ? set.easy(b) : { items: [] };
         if (b.action === 'yaku') {
           if (set.yaku) return set.yaku(b);
           return { items: b.lines.map((t, i) => ({ i, ja: '訳「' + t.slice(0, 14) + '」' })) };

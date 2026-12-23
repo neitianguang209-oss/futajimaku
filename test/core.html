@@ -124,6 +124,51 @@ NOTE これは読まない
   eq('文の途中の( )は残す', C.noSfx('I love you (I really do).', 'en'), 'I love you (I really do).');
   eq('時刻は、名前とまちがえない', C.noSfx("IT'S 10:30", 'en'), "IT'S 10:30");
   eq('名前と様子', C.noSfx('JOHN (on phone): Hi.', 'en'), 'Hi.');
+
+  // --- 名札(だれが話しているか) ---
+  const kinds = (want, xs) => xs.forEach((x) => eq(`名札 ${x}`, C.tagKind(x), want));
+  kinds('name', ['Kimmy', 'Maria', 'Obama', 'Henry', 'JOHN', 'Mr. Smith', 'Sterling', 'Greg on phone', 'Tom and Mary', 'young Sam', 'みのり', 'アルマン', '田中', '電話:大介', 'ジョージとマイケル', '花音', 'かおる', 'ゆうた', '재선', '영희/속마음', '영희, 철수']);
+  kinds('role', ['man 1', 'male voice', 'narrator', 'woman on TV', 'police officer', 'both', 'all', '男性 1', '女性の声', '店員', '一同', '２人', '남자1', '여자 2']);
+  kinds('', ['Joe laughing hysterically', 'in Spanish', 'speaking Spanish', '"Forever Your Girl" playing', 'coughs, sniffs', 'bomb explodes', 'door slams', 'Laughing', 'MUSIC PLAYING', 'LAUGHTER', 'Music', 'Applause', '雷鳴', 'マイクの泣き声', 'ＢＧＭ：アップテンポな曲', 'スペイン語の発言', '足音', '笑い声', '小声で', '泣きながら', '車が走る', '한경의 웃음', '개가 짖는다', '달칵 - 문', '펑!소리']);
+  eq('呼び名', ['JOHN', 'DR. SMITH', "O'BRIEN", 'Kimmy', 'man 1', 'young woman on phone', 'reporter on TV', '電話:大介', 'Greg on phone', '영희/속마음'].map(C.tagName), ['John', 'Dr. Smith', "O'Brien", 'Kimmy', '男1', '電話の若い女', 'テレビの記者', '大介', 'Greg', '영희']);
+  const who = (t, lang, keep, named = true) => C.says(t, lang, keep, named).map((x) => (x.k < 0 ? '×' : x.k) + (x.tag ? `<${x.tag}>` : '') + x.t);
+  eq('1人', who('Are you\ncoming?', 'en'), ['0Are you coming?']);
+  eq('2人(1人めだけ名札)', who('-[Kimmy] Are you coming?\n-In a minute.', 'en'), ['0<Kimmy>Are you coming?', '1In a minute.']);
+  eq('2人とも名札(線なし)', who('JOHN: Hi, how\nare you?\nMARY: Good.', 'en'), ['0<JOHN>Hi, how are you?', '1<MARY>Good.']);
+  eq('名札だけの行の次にセリフ', who('[John]\nHello there.', 'en'), ['0<John>Hello there.']);
+  eq('名札と様子', who('JOHN: (laughing) Stop it!', 'en'), ['0<JOHN>Stop it!']);
+  eq('名札と音だけ', who('[John] [sighs]', 'en'), []);
+  eq('音の説明を残すとき', who('[door slams]\n- [Dana] Hi.\n- Hello. [laughs]', 'en', true), ['×[door slams]', '0<Dana>Hi.', '1Hello. [laughs]']);
+  eq('番号は、音の説明を残しても残さなくても同じ', who('[door slams]\n- [Dana] Hi.\n- Hello. [laughs]', 'en'), ['0<Dana>Hi.', '1Hello.']);
+  eq('名札を外さないとき', who('[Dana] Hi.', 'en', true, false), ['0[Dana] Hi.']);
+  eq('YouTube の >>', who('>> ALICE: Hi.', 'en'), ['0<ALICE>Hi.']);
+  eq('歌は数えない', who('♪ Let it go ♪\n- Turn it off.', 'en'), ['×♪ Let it go ♪', '0Turn it off.']);
+  eq('日本語', who('-（みのり）はじめまして\n-（アルマン）よろしく\nお願いします', 'ja'), ['0<みのり>はじめまして', '1<アルマン>よろしくお願いします']);
+  eq('日本語 音だけの行', who('（雷鳴）\n（田中）こんばんは', 'ja'), ['0<田中>こんばんは']);
+  eq('時刻や注意書きは名札にしない', who("NOTE: IT'S 10:30", 'en', true), ['0NOTE: IT\'S 10:30']);
+  eq('戻す', [C.joined(C.says('- Hi.\n- Hey,\nyou.', 'en')), C.joined(C.says('JOHN: Hi.\nMARY: Yo.', 'en', false, true)), C.joined(C.says('[door]', 'en'))], ['- Hi.\n- Hey, you.', '- Hi.\n- Yo.', '']);
+  eq(
+    'セリフの並び',
+    C.turns([{ s: 1, e: 2, t: '[door slams]' }, { s: 3, e: 4, t: '- Hi.\n- Yo.' }, { s: 5, e: 6, t: '[Music]', sfx: true }, { s: 7, e: 8, t: '[Dana] Go.' }], 'en').map((x) => [x.o, x.k, x.s, x.t, x.tag]),
+    [[1, 0, 3, 'Hi.', ''], [1, 1, 3, 'Yo.', ''], [3, 0, 7, 'Go.', 'Dana']],
+  );
+  eq('続きの線は残す', [who('—and then he left.', 'en'), who('- Hi.', 'en')], [['0—and then he left.'], ['0Hi.']]);
+  eq(
+    'やさしくする1つ分',
+    C.sentences([
+      { s: 1, e: 3, t: 'I think that we should' },
+      { s: 3.1, e: 5, t: 'go home now.' },
+      { s: 5.2, e: 6, t: '- Okay.\n- No way.' },
+      { s: 6.1, e: 7, t: '[Dana] Listen to' },
+      { s: 7.1, e: 8, t: 'me, both of you.' },
+      { s: 8.1, e: 9, t: '[door slams]' },
+      { s: 9.1, e: 10, t: '♪ La la ♪' },
+      { s: 12, e: 13, t: 'Fine.' },
+    ], 'en').map((x) => [x.i, x.j, x.k, x.s, x.e, x.t]),
+    [[0, 1, 0, 1, 5, 'I think that we should go home now.'], [2, 2, 0, 5.2, 6, 'Okay.'], [2, 2, 1, 5.2, 6, 'No way.'], [3, 4, 0, 6.1, 8, 'Listen to me, both of you.'], [7, 7, 0, 12, 13, 'Fine.']],
+  );
+  // 名札の部品を通しても、名札の無いふつうの字幕の見え方は、前と変わらない
+  ['I think\nso too.', '- Hi.\n- Hey,\nyou.', '[door opens]\nJOHN: Come in. (laughs)', '♪ Let it go ♪', 'It takes two (or three) days.', 'Thank you. (Laughter) So today we begin.', '(I think\nhe knows.)', '♪♪', '[soft music\nplaying] Hello.'].forEach((x) => eq(`見え方 ${x}`, C.joined(C.says(x, 'en')), C.flow(C.noSfx(x, 'en'), 'en')));
   const beep = C.wordsToCues(C.parseJson3({ events: [{ tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'what' }, { utf8: ' the', tOffsetMs: 200 }, { utf8: ' [ __ ]', tOffsetMs: 400 }, { utf8: ' is', tOffsetMs: 600 }, { utf8: ' that?', tOffsetMs: 800 }] }] }).words, 'en');
   eq('自動字幕の伏せ字で、文が切れない', beep.map((c) => c.t), ['what the ___ is that?']);
 

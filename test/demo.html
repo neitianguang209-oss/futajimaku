@@ -111,6 +111,8 @@ Are you serious?
     has: () => true,
     leave: () => __log.push('leave'),
     pick: (s, x) => __log.push('pick ' + s + ' ' + (x && x.label)),
+    whoNow: () => 'AI(Gemini)が台本を読んで当てているので、まちがうこともあります。',
+    easy: () => __log.push('easy'),
     audio: (x) => __log.push('audio ' + x.label),
   };
   const ui = FutaUI(ad, env);
@@ -119,6 +121,14 @@ Are you serious?
   ui.setSubs(a, b, { list: [a, b, { id: 'ko', lang: 'ko', label: '韓国語' }], audio: [{ label: '英語', on: true }, { label: '日本語' }] });
   ui.open();
   window.ui = ui;
+  // ?who=1 で名前、?easy=1 でやさしい英語、?p={"light":"light"} で明るい色
+  const cast = [
+    { n: 1, name: 'エマ', full: 'Emma Clarke', who: '町の小さな食堂の店主。トムの姉', tags: [] },
+    { n: 2, name: 'トム', full: 'Tom Clarke', who: 'エマの弟。食堂を手伝っている', tags: [] },
+    { n: 3, name: '祖母', full: '', who: '海辺の町に住んでいた', tags: [] },
+  ];
+  if (q.get('who')) ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 }, '1|1': { c: 1, q: true }, '2|0': { c: 1 }, '3|0': { c: 1 }, '4|0': { c: 2 }, '5|0': { c: 1 }, '6|0': { c: 2 } } });
+  if (q.get('easy')) ui.setEasy({ '2|0': { j: 3, t: 'I want to tell you something, but I didn’t know how.' }, '4|0': { j: 4, t: 'Just say it.' }, '5|0': { j: 5, t: 'I want to close the shop. I want to go back to my grandmother’s town by the sea.' } });
   // ?do=word:leave,word:the / mode:a / peek / set / list / hide … 開いた直後に、その状態にして写真を撮る
   const root = ui.host.shadowRoot;
   const btn = (l) => [...root.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === l);
@@ -126,6 +136,7 @@ Are you serious?
     const [k, v] = x.split(':');
     if (k === 'word') [...root.querySelectorAll('.w')].find((w) => w.textContent === v).click();
     if (k === 'btn') btn(v).click();
+    if (k === 'name') root.querySelector('.nm').click();
     if (k === 'hide') root.querySelector('.wrap').classList.remove('bars');
   }
 </script>

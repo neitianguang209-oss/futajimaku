@@ -26,6 +26,7 @@
     el.querySelectorAll('label').forEach((l) => (l.onclick = () => { calls.push(['audio', l.textContent]); localStorage.setItem('websdk_previous_audio_track', JSON.stringify({ id: l.textContent === 'English' ? 'en-us_dialog_0' : 'ja-jp_dialog_0' })); }));
     const r = await (await fetch('https://atv-ps-fe.amazon.co.jp/playback/prs/GetVodPlaybackResources?deviceID=x' + (has('ads') ? '&ads=1' : '') + '&titleId=' + id, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ globalParameters: { a: 1 }, vodPlaybackUrlsRequest: {}, ...(has('late') ? {} : { timedTextUrlsRequest: { supportedTimedTextFormats: ['TTMLv2', 'DFXP'] } }) }) })).json();
     window.res = r;
+    if (has('xray')) fetch('https://atv-ps-fe.amazon.co.jp/swift/page/xrayVOD?pageId=x&titleId=' + id).then((x) => x.json()).then((x) => (window.xray = x));
     const mine = await (await fetch('/fake/cues.json?id=' + id)).json();
     v.src = '/fake/silence.wav';
     let ad = has('ads');
