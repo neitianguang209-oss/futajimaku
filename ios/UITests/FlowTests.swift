@@ -47,6 +47,7 @@ final class FlowTests: XCTestCase {
         var wide: Bool { (o["w"] as? Double ?? 0) > (o["h"] as? Double ?? 0) }
         var buttons: [String: [Double]] { p["btn"] as? [String: [Double]] ?? [:] }
         var words: [[Any]] { p["w"] as? [[Any]] ?? [] }
+        var names: [[Any]] { p["nm"] as? [[Any]] ?? [] }
         /// 2つの字幕がそろって出ている
         var ready: Bool { b("ui") && !s("a").isEmpty && !s("b").isEmpty }
         var both: Bool { !s("A").isEmpty && !s("B").isEmpty }
@@ -534,6 +535,70 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// だれのセリフか・やさしい英語・明るさを、本物の指で
+    func test9Namae() {
+        start(["FUTA_FAKE": "1", "FUTA_OPEN": "https://www.netflix.com/watch/81000001?who=1"])
+        guard see("自動で開いて字幕が2つ出る", 60, { $0.ready }) else { return }
+        guard see("セリフの左に、名前が付く", 40, { $0.s("A").hasPrefix("（") && !$0.names.isEmpty }) else { return }
+        shot("na-1")
+        // 名前を押す
+        fresh()
+        guard let n = now.names.first, n.count == 3 else { return XCTFail("名前が無い") }
+        point((n[1] as? NSNumber)?.doubleValue ?? 0, (n[2] as? NSNumber)?.doubleValue ?? 0).tap()
+        see("名前を押すと、止まって、どんな人かが出る", 8) { $0.b("paused") && ($0.s("card").contains("地図の読める姉") || $0.s("card").contains("ユイの弟")) }
+        shot("na-who")
+        press("登場人物を見る")
+        see("登場人物の一覧が開く") { $0.s("panel") == "登場人物" }
+        pause(0.6)
+        shot("na-cast")
+        press("閉じる")
+        see("閉じると、続きから流れる", 8) { !$0.b("paused") && $0.s("panel").isEmpty && $0.s("card").isEmpty }
+        // やさしい英語
+        hold()
+        settings("中学くらい")
+        press("中学くらい")
+        press("閉じる")
+        for _ in 0..<3 where !now.s("A").contains("Easy words") {
+            press("次の文")
+            pause(1)
+        }
+        see("やさしい英語に変わる", 20) { $0.s("A").contains("Easy words") && $0.both }
+        shot("na-easy")
+        press("もとのセリフを見る")
+        see("「元」を押すと、もとのセリフが出る") { $0.s("card").hasPrefix("もとのセリフ") }
+        shot("na-was")
+        press("閉じる")
+        // 明るさ
+        if !now.b("bars") { empty().tap() }
+        see("帯が出る") { $0.b("bars") }
+        settings("ライト")
+        press("ライト")
+        see("設定が明るい色になる") { $0.b("day") }
+        pause(0.4)
+        shot("na-day")
+        press("閉じる")
+        if let w = now.words.first {
+            point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
+            see("明るい色の、意味のカード", 8) { $0.s("card").contains("分かる") && $0.b("day") }
+            shot("na-day-word")
+            press("閉じる")
+        }
+        see("台本の間違いが無い", 1) { ($0.p["errs"] as? [Any])?.isEmpty == true }
+    }
+
+    /// 設定を開いて、その名前のボタンが見える所まで送る
+    private func settings(_ label: String) {
+        press("設定")
+        see("設定が開く") { $0.s("panel") == "設定" }
+        pause(0.5)
+        for _ in 0..<8 {
+            if let p = now.buttons[label], p[1] < now.n("ih") * 0.9 { break }
+            let x = now.wide ? now.n("iw") * 0.93 : now.n("iw") * 0.5
+            point(x, now.n("ih") * 0.86).press(forDuration: 0.05, thenDragTo: point(x, now.n("ih") * 0.56))
+            pause(0.9)
+        }
+    }
+
     /// 向きと、そのあとの並び方。iPad は向きをこちらで決めないので、iPhone だけ
     func test8Muki() {
         guard FlowTests.phone else { return log("△ 向きの試験は、iPhone だけ") }
@@ -631,6 +696,12 @@ final class FlowTests: XCTestCase {
         for k in 1...3 {
             guard see("Netflix \(k)回目: 横いっぱいに、字幕が2つ出る", 60, { $0.ready && $0.full }) else { return }
             fits("Netflix \(k)回目: ボタンや字の大きさが、画面に合っている")
+            if k == 1 {
+                tell("look dark")
+                see("アプリの側で変えた明るさが、開いたままの台本にも届く") { $0.s("look") == "dark" }
+                tell("look auto")
+                see("「自動」に戻したことも届く") { $0.s("look") == "auto" }
+            }
             calm("mukiF\(k)")
             if k == 3 { break }
             if k == 2 { grip("横に持つ", .landscapeLeft) }

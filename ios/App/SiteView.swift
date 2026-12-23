@@ -99,6 +99,11 @@ final class SiteView: NSObject {
         web.callAsyncJavaScript("if (window.FutaView) FutaView.frame(g)", arguments: ["g": frameNow], in: nil, in: .defaultClient, completionHandler: nil)
     }
 
+    /// ホームで変えた設定を、開いたままのページの台本にも届ける(台本が古い値を持ったままだと、あとで書き戻される)
+    func got(_ o: [String: Any]) {
+        web.callAsyncJavaScript("if (window.FutaView && FutaView.got) FutaView.got(o)", arguments: ["o": o], in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
     func report(_ done: @escaping (String, [String: Any]) -> Void) {
         let head = "アプリ \(Build.number) 台本 \(Scripts.shared.pack.ver)\niOS \(UIDevice.current.systemVersion) \(Build.model)\n"
         var once = false

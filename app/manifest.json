@@ -1,9 +1,9 @@
 {
- "ver": "202612240708",
+ "ver": "202612240714",
  "need": 1,
  "files": {
   "hook.js": "56d1dbc23fd219ba711c428a6225386a30567b2d2d5b15f3f949804053924518",
-  "view.js": "3d8e27fde5d2d0ec08b0aee255fbbd4822e49b28686352aad23020fa13117196",
+  "view.js": "efbc39c830e80903095ec2591be86037a387ec72d419dfa51e6daabf56238cf3",
   "home.html": "38fbd2456d71cd2ea4421e7a194938c9ea0fcc88fb29c2ab41cf254b5008daa0"
  }
 }

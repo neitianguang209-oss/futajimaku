@@ -78,7 +78,10 @@ extension HomeView: WKScriptMessageHandlerWithReply {
             guard shell?.look(b["style"]) == true else { return replyHandler(nil, "知らない明るさです") }
             replyHandler(true, nil)
         case "prefs":
-            if let v = b["value"] { Keep.shared.set(v, "prefs") }
+            if let v = b["value"] {
+                Keep.shared.set(v, "prefs")
+                shell?.site?.got(["prefs": v])
+            }
             replyHandler(true, nil)
         case "clear":
             guard let s else { return replyHandler(nil, "どのサービスか分かりません") }

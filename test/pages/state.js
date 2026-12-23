@@ -53,6 +53,7 @@ if (V) {
   const c = V.cur;
   const u = c && c.ui;
   o.id = V.site.id();
+  o.look = V.look;
   o.why = V.link.why;
   o.off = c ? c.off : null;
   if (u) {
@@ -77,7 +78,9 @@ if (V) {
       size: parseFloat(getComputedStyle(r.querySelector('.subs')).fontSize),
       bars: r.querySelector('.wrap').classList.contains('bars'),
       hideSite: document.documentElement.classList.contains('futa-hide'),
-      w: [...r.querySelectorAll('.w')].map((e) => [e.textContent, ...(seen(e) || [0, 0])]),
+      nm: [...r.querySelectorAll('.line .nm')].map((e) => [e.textContent, ...(seen(e) || [0, 0])]),
+      day: r.querySelector('.wrap').classList.contains('day'),
+      w: [...r.querySelectorAll('.line .w')].map((e) => [e.textContent, ...(seen(e) || [0, 0])]),
       seek: (() => {
         const b = r.querySelector('.seek').getBoundingClientRect();
         return [b.left, b.top + b.height / 2, b.width].map(Math.round);

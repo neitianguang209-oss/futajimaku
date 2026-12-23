@@ -77,6 +77,12 @@
       const b = m.body;
       if (b.action === 'explain') return { word: /figure/i.test(b.word) ? 'figure out' : b.word, mean: '(考えて)分かる、読み解く', note: 'can’t と組むと「どうしても分からない」。' };
       if (b.action === 'save') return { ok: true, id: 'x1' };
+      if (/[?&]who=1/.test(location.search)) {
+        // 名前と、やさしい英語(2人が代わりばんこに話す。英語は1つおきに替える)
+        if (b.to === 'who' && b.step === 'cast') return { cast: [['ユイ', 'Yui', '地図の読める姉'], ['ケン', 'Ken', 'ユイの弟。道に迷いやすい']].map(([name, full, who], i) => ({ n: i + 1, name, full, who, hint: '', tags: [] })) };
+        if (b.to === 'who') return { n: Array.from({ length: b.upto - b.from }, (_, i) => ((b.from + i) % 2) + 1), sure: Array.from({ length: b.upto - b.from }, (_, i) => ((b.from + i) % 5 === 4 ? '0' : '1')).join('') };
+        if (b.to === 'easy') return { items: b.lines.map((t, i) => ({ i, t: 'Easy words: ' + t.split(' ').slice(0, 5).join(' ') + '.' })).filter((x) => x.i % 2) };
+      }
       return { ok: true };
     },
   };

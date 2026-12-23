@@ -165,6 +165,7 @@ final class Shell: UIViewController {
         Keep.shared.look = x
         view.window?.overrideUserInterfaceStyle = x.style
         setNeedsStatusBarAppearanceUpdate()
+        site?.got(["look": x.rawValue])
         return true
     }
 

@@ -886,6 +886,14 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       geo = g;
       fit();
     },
+    // アプリのホームで変えた設定(このページを開いたままのとき)
+    got(o) {
+      if (o.look) look = o.look;
+      if (o.prefs) prefs = o.prefs;
+    },
+    get look() {
+      return look;
+    },
     diag,
     report,
     beat,
