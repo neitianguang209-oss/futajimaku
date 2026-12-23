@@ -12,6 +12,7 @@ enum Cloud {
     private static let open = "sb_publishable_-sNQxpwsU7JxhPF9S2vn5A_-CCTqQZL" // 公開してよいキー(これだけでは何も読めない)
 
     private static func post(_ path: String, _ body: [String: Any], _ head: [String: String], _ sec: TimeInterval) async throws -> Any {
+        guard JSONSerialization.isValidJSONObject(body) else { throw Trouble("送れない形の頼みごとです") } // 確かめずに直そうとすると、アプリごと落ちる
         var r = URLRequest(url: URL(string: base + path)!, timeoutInterval: sec)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -40,8 +41,10 @@ enum Cloud {
         try await post("/rest/v1/rpc/futa_api", ["p_key": key(), "p_action": action, "p_args": args], ["authorization": "Bearer " + open], 15)
     }
 
+    /// 説明・訳など。待つ長さは、頼む側が wait(秒)で決められる
     static func ai(_ body: [String: Any]) async throws -> Any {
-        try await post("/functions/v1/futajimaku", body, ["x-futa-key": key()], body["action"] as? String == "yaku" ? 90 : 18)
+        let sec = (body["wait"] as? NSNumber)?.doubleValue ?? (body["action"] as? String == "yaku" ? 90 : 18)
+        return try await post("/functions/v1/futajimaku", body, ["x-futa-key": key()], min(max(sec, 5), 120))
     }
 
     /// 字幕ファイルを取る(サイトの画面からは取れなかったときだけ)。字幕の配信元だけに限る

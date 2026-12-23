@@ -1,5 +1,18 @@
-import Foundation
 import Security
+import UIKit
+
+/// 画面の明るさ。auto は、iPhone の設定に合わせる
+enum Look: String {
+    case auto, light, dark
+
+    var style: UIUserInterfaceStyle {
+        switch self {
+        case .auto: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
 
 /// この端末に覚えておくもの。設定と「続きから」はここに置き、合言葉の鍵だけは鍵専用の置き場(キーチェーン)に入れる
 final class Keep {
@@ -24,6 +37,11 @@ final class Keep {
     var primeOther: Bool {
         get { d.bool(forKey: "primeOther") }
         set { d.set(newValue, forKey: "primeOther") }
+    }
+
+    var look: Look {
+        get { d.string(forKey: "look").flatMap { Look(rawValue: $0) } ?? .auto }
+        set { d.set(newValue.rawValue, forKey: "look") }
     }
 
     // MARK: 続きから

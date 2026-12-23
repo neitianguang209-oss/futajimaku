@@ -133,12 +133,15 @@ extension SiteView: WKScriptMessageHandlerWithReply {
         switch name {
         case "start":
             let k = Keep.shared
-            replyHandler(["prefs": k.json("prefs") ?? NSNull(), "picks": k.json("picks") ?? NSNull(), "has": ["book"], "frame": frameNow] as [String: Any], nil)
+            replyHandler(["prefs": k.json("prefs") ?? NSNull(), "picks": k.json("picks") ?? NSNull(), "has": ["book", "look", "cloud"], "look": k.look.rawValue, "frame": frameNow] as [String: Any], nil)
         case "keep":
             if let n = b["name"] as? String, ["prefs", "picks"].contains(n), let v = b["value"] { Keep.shared.set(v, n) }
             replyHandler(true, nil)
         case "screen":
             shell?.watch(b["on"] as? Bool ?? false, next: b["next"] as? Bool ?? false)
+            replyHandler(true, nil)
+        case "look":
+            guard shell?.look(b["style"]) == true else { return replyHandler(nil, "知らない明るさです") }
             replyHandler(true, nil)
         case "buzz":
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -162,9 +165,9 @@ extension SiteView: WKScriptMessageHandlerWithReply {
         case "cloud":
             let a = b["action"] as? String ?? ""
             switch a {
-            case "explain", "yaku": later { try await Cloud.ai(b) }
+            case "": replyHandler(nil, "知らない頼みごと")
             case "save", "unsave": later { try await Cloud.rpc(a, b) }
-            default: replyHandler(nil, "知らない頼みごと")
+            default: later { try await Cloud.ai(b) } // 裏側の仕事が増えてもアプリを入れ直さなくて済むように、中身は見ないで通す
             }
         default:
             replyHandler(nil, "知らない頼みごと")
@@ -194,7 +197,7 @@ extension SiteView: WKNavigationDelegate {
         miss = nil
         want = nil // 開けたので、頼んだ住所はもう要らない(次の「更新」は、いまのページを読み直す)
         shell?.trouble(false)
-        shell?.watch(false) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く
+        shell?.watch(false, next: true) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く(それまで、向きは今のまま)
     }
 
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) { sendFrame() }
@@ -209,7 +212,7 @@ extension SiteView: WKNavigationDelegate {
 
     // 端末の都合で中身が止められたら、開き直す(続けて起きるときは、本人に任せる)
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
-        shell?.watch(false)
+        shell?.watch(false, next: true)
         falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
         Log.add("落ちた", ["service": service.rawValue, "n": falls.count])
         if falls.count <= 3 { w.reload() } else { shell?.trouble(true) }

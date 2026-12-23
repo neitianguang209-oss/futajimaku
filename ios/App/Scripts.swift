@@ -6,8 +6,8 @@ import Foundation
 @MainActor
 final class Scripts {
     static let shared = Scripts()
-    /// アプリ本体の番号。台本が新しい受け口を必要とするときだけ上げる
-    static let level = 1
+    /// アプリ本体の番号。台本が新しい受け口を必要とするときだけ上げる(2 = 明るさ・裏側への頼みごとを何でも通す・ホームから設定を書く)
+    static let level = 2
     private static let from = "https://neitianguang209-oss.github.io/futajimaku/app/"
 
     struct Pack {

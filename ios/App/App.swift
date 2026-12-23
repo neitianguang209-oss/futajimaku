@@ -17,6 +17,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let w = UIWindow(windowScene: scene)
+        w.overrideUserInterfaceStyle = Keep.shared.look.style
         w.rootViewController = Shell()
         w.makeKeyAndVisible()
         window = w

@@ -14,6 +14,10 @@ on:
         type: choice
         options: [macos-26, macos-26-intel]
         default: macos-26
+      only:
+        description: 選んだ試験だけを iPhone の2台で走らせる(名前は FlowTests.swift にある物。例 test8Muki。空なら全部)
+        type: string
+        default: ''
   push:
     branches: [main]
     paths: ['ios/**', 'app/**', 'test/pages/**', '.github/workflows/ios.yml']
@@ -36,13 +40,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 早く終わるように、台を分けて同時に走らせる(非公開の間は1台だけ)
-        include: ${{ fromJSON(github.event.repository.private && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix test3Prime test4Parts"}]' || '[{"name":"iphone-1","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix"},{"name":"iphone-2","on":"macos-26","dev":"iPhone","only":"test3Prime test4Parts test5YouTube test6Sites"},{"name":"ipad","on":"macos-26","dev":"iPad","only":"test1Home test2Netflix"},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":"test7Nokori test2Netflix test3Prime"},{"name":"ipad27","on":"xcode-27","dev":"iPad","only":"test1Home test2Netflix"}]') }}
+        # 早く終わるように、台を分けて同時に走らせる(非公開の間は1台だけ。試験を選んだときは iPhone の2台だけ)
+        include: ${{ fromJSON(inputs.only && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":""},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":""}]' || github.event.repository.private && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix test3Prime test4Parts"}]' || '[{"name":"iphone-1","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix"},{"name":"iphone-2","on":"macos-26","dev":"iPhone","only":"test3Prime test4Parts test5YouTube test6Sites"},{"name":"ipad","on":"macos-26","dev":"iPad","only":"test1Home test2Netflix"},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":"test8Muki test7Nokori test2Netflix test3Prime"},{"name":"ipad27","on":"xcode-27","dev":"iPad","only":"test1Home test2Netflix"}]') }}
     defaults:
       run:
         working-directory: ios
     steps:
       - uses: actions/checkout@v4
+      - name: 走らせる試験を決める
+        env:
+          PICK: ${{ inputs.only || matrix.only }}
+        run: |
+          # 手で入れた文字は、英数字と空白だけ残して使う。無い名前のまま進むと1つも走らずに「合格」になるので、組み立てる前に止める
+          ONLY=""
+          for t in $(printf %s "$PICK" | LC_ALL=C tr -cd 'A-Za-z0-9 '); do
+            grep -q "func $t()" UITests/FlowTests.swift || { echo "その名前の試験はありません $t"; exit 1; }
+            ONLY="$ONLY -only-testing:FutajimakuUITests/FlowTests/$t"
+          done
+          [ -n "$ONLY" ] || { echo "試験の名前がありません"; exit 1; }
+          echo "ONLY=$ONLY" >> "$GITHUB_ENV"
       - name: シミュレーター用に作る
         run: |
           bash xcodegen.sh
@@ -61,7 +77,6 @@ jobs:
       - name: 動かす
         run: |
           xcrun simctl bootstatus "$DEV" -b > /dev/null
-          ONLY=""; for t in ${{ matrix.only }}; do ONLY="$ONLY -only-testing:FutajimakuUITests/FlowTests/$t"; done
           xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$DEV" \
             -derivedDataPath build -resultBundlePath build/run.xcresult $ONLY > out/run.log 2>&1 && OK=1 || OK=0
           cat out/*/result.txt || tail -40 out/run.log

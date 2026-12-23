@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 
 /// クラウドの iPhone・iPad で、本物の指の動きをまねて確かめる。
-/// 画面の様子は、アプリ(Demo.swift)が書き出す state.json を読む。結果は ios/out/<phone|pad>/ に置く。
+/// 画面の様子は、アプリ(Demo.swift)が書き出す state.json を読む。アプリへの合図は cmd.txt に書く。結果は ios/out/<phone|pad>/ に置く。
 /// クラウドの Mac は遅く、押すまでに何秒もかかることがある。短い間だけ出る物は「変わり目の記録」(ev)で確かめ、帯のボタンは動画を止めてから押す
 final class FlowTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
@@ -13,6 +13,7 @@ final class FlowTests: XCTestCase {
     private static var out: String { root + "/ios/out/" + (phone ? "phone" : "pad") }
     private static var fails = 0
     private var file: String { FlowTests.out + "/state.json" }
+    private var cmd: String { FlowTests.out + "/cmd.txt" }
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -29,10 +30,10 @@ final class FlowTests: XCTestCase {
     // MARK: 道具
 
     private func start(_ env: [String: String]) {
-        try? FileManager.default.removeItem(atPath: file)
+        for f in [file, cmd] { try? FileManager.default.removeItem(atPath: f) }
         app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
-        app.launchEnvironment = env.merging(["FUTA_ROOT": FlowTests.root, "FUTA_STATE": file]) { a, _ in a }
+        app.launchEnvironment = env.merging(["FUTA_ROOT": FlowTests.root, "FUTA_STATE": file, "FUTA_CMD": cmd]) { a, _ in a }
         app.launch()
     }
 
@@ -55,6 +56,35 @@ final class FlowTests: XCTestCase {
         /// mark より後に、key が value になったことがある(いまは戻っていてもよい)
         func did(_ key: String, _ value: String, _ mark: Int) -> Bool {
             ev.contains { ($0[0] as? NSNumber)?.intValue ?? 0 > mark && $0[1] as? String == key && $0[2] as? String == value }
+        }
+
+        // ここから下は、アプリの側の値(向き・枠・明るさ)
+        func i(_ k: String) -> Int { (o[k] as? NSNumber)?.intValue ?? 0 }
+        func t(_ k: String) -> String { o[k] as? String ?? "" }
+        func a(_ k: String) -> [Double] { o[k] as? [Double] ?? [] }
+        var w: Double { o["w"] as? Double ?? 0 }
+        var h: Double { o["h"] as? Double ?? 0 }
+        func near(_ k: String, _ f: [Double]) -> Bool { a(k).count == f.count && zip(a(k), f).allSatisfy { abs($0 - $1) < 0.6 } }
+        /// まわり(帯・上の空き)の色の明るさ
+        func tone(_ r: ClosedRange<Double>) -> Bool { a("tone").count == 2 && a("tone").allSatisfy { r.contains($0) } }
+        /// 字幕の画面が、横長の画面いっぱいに、帯なしで出ている
+        var full: Bool {
+            let s = a("insets") // 空き: 左・右・上・下
+            guard on("watching"), wide, s.count == 4, s[0] > 0 else { return false }
+            return near("web", [0, 0, w, h]) && near("rail", [0, 0, 0, 0])
+        }
+        /// 帯とページが、いまの向きどおりに並んでいる
+        var placed: Bool {
+            let s = a("insets")
+            guard s.count == 4, on("atSite"), !on("watching") else { return false }
+            if wide {
+                let bar = max(s[0], 58)
+                let page = w - bar - (i("face") == 4 ? s[1] : 0) // カメラの穴が右に来る向きでは、右も空ける
+                return s[0] > 0 && near("rail", [0, 0, bar, h]) && near("web", [bar, 0, page, h])
+            }
+            let bar = 50 + max(s[3] - 8, 0)
+            let page = h - bar - s[2]
+            return s[0] == 0 && near("rail", [0, h - bar, w, bar]) && near("web", [0, s[2], w, page])
         }
     }
 
@@ -96,6 +126,12 @@ final class FlowTests: XCTestCase {
     /// 写真の名前は英数字だけにする(日本語や記号があると、受け渡しでつまずく)
     private func shot(_ name: String) {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: FlowTests.out + "/" + name + ".png"))
+    }
+
+    /// 回り終わってから撮る
+    private func calm(_ name: String) {
+        pause(1.2)
+        shot(name)
     }
 
     /// ページの中の位置(px)を、画面の位置に直す
@@ -159,6 +195,37 @@ final class FlowTests: XCTestCase {
     private func resume() {
         press("再生・一時停止")
         see("まん中のボタンで、続きから流れる", 8) { !$0.b("paused") }
+    }
+
+    /// アプリに合図を送る。やり終えて、そのあとの様子が書き出されるまで待つ
+    private func tell(_ s: String) {
+        try? s.write(toFile: cmd, atomically: true, encoding: .utf8)
+        let end = Date().addingTimeInterval(20)
+        while Date() < end, FileManager.default.fileExists(atPath: cmd) { pause(0.1) }
+        let n = now.i("n") + 2
+        while Date() < end, now.i("n") < n { pause(0.1) }
+        if Date() >= end {
+            log("× 合図が届かない: " + s)
+            XCTFail("合図が届かない: " + s)
+        }
+    }
+
+    /// 端末を持ち替える(アプリに知らせが届くまで待つ)
+    private func grip(_ name: String, _ o: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = o
+        see(name) { $0.i("held") == o.rawValue }
+    }
+
+    /// 2秒のあいだ、ずっとそのままか
+    private func stays(_ name: String, _ ok: (Now) -> Bool) {
+        let from = Date()
+        let n = now.i("n") + 5
+        var good = true
+        while good, now.i("n") < n || Date().timeIntervalSince(from) < 2, Date().timeIntervalSince(from) < 20 {
+            pause(0.15)
+            good = ok(now)
+        }
+        see(name, 1) { good && $0.i("n") >= n }
     }
 
     // MARK: 確かめること
@@ -465,6 +532,148 @@ final class FlowTests: XCTestCase {
             if name == "netflix" { see("Netflix の画面で、動画を受け取る部品がある", 3) { $0.s("mse") == "function" } }
             app.terminate()
         }
+    }
+
+    /// 向きと、そのあとの並び方。iPad は向きをこちらで決めないので、iPhone だけ
+    func test8Muki() throws {
+        guard FlowTests.phone else { throw XCTSkip("iPhone だけの試験") }
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        start([:])
+        guard see("ホームが出る", 60, { $0.i("n") > 0 && !$0.on("atSite") }) else { return }
+        grip("横に持つ", .landscapeLeft)
+        see("ふだんは、持ったとおりに横に回る") { $0.wide && $0.t("step") == "free" }
+        grip("縦に持つ", .portrait)
+        see("縦にも戻る") { !$0.wide }
+
+        // (a) 縦で開いて、見て、閉じる
+        tell("open youtube")
+        see("縦で YouTube が開き、帯は下", 30) { $0.s("body").contains("作りもの") && !$0.wide && $0.placed }
+        calm("mukiA1")
+        tell("watch 1")
+        see("見始めると、横いっぱい") { $0.full && $0.t("step") == "wide" }
+        calm("mukiA2")
+        tell("watch 0")
+        see("閉じると縦に戻り、帯は下、ページの枠も合っている") { !$0.wide && $0.placed }
+        see("縦に持っているので、ふだんに戻る") { $0.t("step") == "free" }
+        calm("mukiA3")
+
+        // (g) 明るさ。この台はもともと明るいので、暗くしてから明るくする
+        tell("look dark")
+        see("暗くすると、まわりもページも暗い") { !$0.on("light") && $0.tone(0...0.1) && $0.s("body").contains("暗い") }
+        tell("look light")
+        see("明るくすると、まわりもページも明るい") { $0.on("light") && $0.tone(0.9...1) && $0.s("body").contains("明るい") }
+        calm("mukiG1")
+
+        // (c) 見ている間に持ち替える
+        tell("watch 1")
+        see("明るい設定でも、見ている間は黒") { $0.full && $0.a("tone").last == 0 }
+        grip("見ながら、横に持つ", .landscapeLeft)
+        see("横いっぱいのまま") { $0.full && $0.i("face") == 3 }
+        grip("見ながら、縦に持つ", .portrait)
+        stays("縦に持っても、横いっぱいのまま") { $0.full }
+        calm("mukiC1")
+        grip("見ながら、反対の横に持つ", .landscapeRight)
+        see("反対の横でも、上下が合って横いっぱい") { $0.full && $0.i("face") == 4 }
+        calm("mukiC2")
+        tell("watch next")
+        see("次の動画へ移っただけなら、横のまま「ふだん」へ") { $0.wide && $0.placed && $0.t("step") == "free" }
+        tell("watch 1")
+        grip("横に持つ", .landscapeLeft)
+        see("また横いっぱい") { $0.full && $0.i("face") == 3 }
+
+        // (b) 横に持ったまま閉じる
+        tell("watch 0")
+        see("横に持ったまま閉じても、縦になる") { !$0.wide && $0.placed && $0.t("step") == "back" }
+        stays("2秒たっても、縦のまま") { !$0.wide && $0.t("step") == "back" }
+        calm("mukiB1")
+        grip("縦に持ち替える", .portrait)
+        see("「ふだん」に戻る") { !$0.wide && $0.t("step") == "free" }
+        grip("横に持つ", .landscapeLeft)
+        see("横に回る") { $0.wide && $0.placed }
+        rim("横向きの帯の字が、切れていない")
+        calm("mukiB2")
+        tell("look auto")
+
+        // (d) 横に持ったままホームへ
+        tell("home")
+        see("横に持ったままホームへ戻っても、縦のホーム") { !$0.on("atSite") && !$0.wide && $0.near("web", [0, 0, $0.w, $0.h]) && $0.t("step") == "back" }
+        stays("2秒たっても、縦のホームのまま") { !$0.wide }
+        calm("mukiD1")
+        grip("縦に持ち替える", .portrait)
+        see("「ふだん」に戻る") { $0.t("step") == "free" }
+        grip("横に持つ", .landscapeLeft)
+        see("ホームも横になる") { !$0.on("atSite") && $0.wide && $0.near("web", [0, 0, $0.w, $0.h]) }
+        calm("mukiD2")
+        grip("縦に持つ", .portrait)
+
+        // (e) 見ている間に、アプリを裏に回して戻す
+        tell("open youtube")
+        tell("watch 1")
+        see("また見始める") { $0.full }
+        XCUIDevice.shared.press(.home)
+        for _ in 0..<40 where app.state == .runningForeground { pause(0.25) }
+        pause(1)
+        let n = now.i("n")
+        app.activate()
+        see("裏から戻っても、横いっぱいのまま", 30) { $0.i("n") > n + 3 && $0.full && $0.t("step") == "wide" }
+        calm("mukiE1")
+
+        // (f) Netflix の形のページで、開く・戻る・もう一度開く、をくり返す
+        let nf = "https://www.netflix.com/watch/81000001"
+        start(["FUTA_FAKE": "1", "FUTA_OPEN": nf])
+        for k in 1...3 {
+            guard see("Netflix \(k)回目: 横いっぱいに、字幕が2つ出る", 60, { $0.ready && $0.full }) else { return }
+            fits("Netflix \(k)回目: ボタンや字の大きさが、画面に合っている")
+            calm("mukiF\(k)")
+            if k == 3 { break }
+            if k == 2 { grip("横に持つ", .landscapeLeft) }
+            hold()
+            press("戻る")
+            see("Netflix \(k)回目: 戻っても、帯とページの枠が合っている", 20) { !$0.b("ui") && $0.placed && $0.t("step") == "free" }
+            if k == 2 {
+                see("横に持っていれば、横のまま") { $0.wide && $0.placed }
+                rim("Netflix の横向きでも、帯の字が切れていない")
+            }
+            calm("mukiF\(k)back")
+            // 前のページから離れきるのを待つ(途中で開くと、サイトの「戻る」に取り消される)
+            let end = Date().addingTimeInterval(20)
+            while Date() < end, now.s("path").contains("/watch/") { pause(0.3) }
+            tell("open netflix " + nf)
+        }
+        // 見ているまま、ほかのサービスを開く
+        tell("open youtube")
+        see("ほかのサービスに替えると、「見ている間」が残らない", 30) { $0.t("service") == "youtube" && $0.t("step") == "free" && $0.placed }
+        calm("mukiF4")
+    }
+
+    /// 横向きの帯の絵や字が、ページの下に隠れて切れていないか(帯の右のふちに、地と違う色の点が無い)。回っている途中を撮ってしまうことがあるので、10秒まで撮り直す
+    private func rim(_ name: String) {
+        let end = Date().addingTimeInterval(10)
+        var why = ""
+        repeat {
+            pause(0.5)
+            let v = now
+            let r = v.a("rail")
+            guard v.i("face") == 3, r.count == 4, r[3] > r[2], let p = Photo(XCUIScreen.main.screenshot().image.cgImage, wide: true) else {
+                why = "横向きの帯が無い"
+                continue
+            }
+            let k = Double(p.w) / v.w
+            let base = p.rgb(Int((r[2] - 3) * k), Int(4 * k))
+            let ink = { (c: [Int]) in zip(c, base).contains { abs($0 - $1) > 40 } }
+            let edge = p.rows([r[2] - 6, 0, r[2] - 1, r[3]], k, ink)
+            let mid = p.rows([10, 0, r[2] - 10, r[3]], k, ink)
+            let gray = v.a("tone").first ?? 0
+            // 帯の色がちゃんと写っていて(回っている途中ではなく)、まん中に絵と字があり、ふちには無い
+            if abs(Double(base[0]) - gray * 255) < 5, edge.isEmpty, mid.count > 60 {
+                log("○ " + name)
+                return
+            }
+            why = "ふちの行 \(edge.count) まん中の行 \(mid.count) 地 \(base) 帯 \(gray)"
+        } while Date() < end
+        log("× \(name) \(why)")
+        XCTFail(name)
     }
 
     private func note(_ name: String) {

@@ -3,7 +3,8 @@ import UIKit
 import WebKit
 
 /// クラウドの iPhone・iPad(シミュレーター)での確かめ。本番のアプリには入らない。
-/// 作りもののページを本物の住所で開いたことにし、いまの画面の様子を 0.3 秒ごとに state.json へ書き出す(UITests がそれを読む)
+/// 作りもののページを本物の住所で開いたことにし、いまの画面の様子を 0.3 秒ごとに state.json へ書き出す(UITests がそれを読む)。
+/// UITests からの合図(FUTA_CMD のファイル)も受け取る
 @MainActor
 enum Demo {
     private static let env = ProcessInfo.processInfo.environment
@@ -13,6 +14,7 @@ enum Demo {
     private static var plain: WKWebView?
     private static var n = 0
     private static var since: Date?
+    private static var bare = false // YouTube を、1行だけのページにする(合図で開いたとき)
 
     private static func file(_ name: String) -> String { (try? String(contentsOfFile: root + "/test/pages/" + name, encoding: .utf8)) ?? "" }
 
@@ -21,8 +23,47 @@ enum Demo {
 
     /// 作りもののページの中身
     static func page(_ u: URL) -> String? {
-        guard fake, let s = Service.of(u), s != .youtube else { return nil }
-        return file(s.rawValue + ".html")
+        guard let s = Service.of(u) else { return nil }
+        if s == .youtube { return bare ? line : nil }
+        return fake ? file(s.rawValue + ".html") : nil
+    }
+
+    /// 1行だけのページ。サイトに届いている明るさを、そのまま字にする
+    private static let line = """
+    <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>作りもの</title>
+    <style>:root{color-scheme:light dark;background:Canvas;color:CanvasText;font:17px sans-serif}</style><body><script>
+    const m = matchMedia('(prefers-color-scheme: light)');
+    const say = () => (document.body.textContent = '作りもののページ・' + (m.matches ? '明るい' : '暗い'));
+    m.addEventListener('change', say);
+    say();
+    </script>
+    """
+
+    /// UITests からの合図(1行に1つ)。やり終えてからファイルを消す(UITests は、消えるのを待っている)
+    private static func obey(_ s: Shell) {
+        guard let path = env["FUTA_CMD"], let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        for row in text.split(separator: "\n") {
+            let a = row.split(separator: " ").map(String.init)
+            let x = a.count > 1 ? a[1] : ""
+            switch a.first ?? "" {
+            case "open": // open youtube / open netflix 住所
+                let u = a.count > 2 ? URL(string: a[2]) : nil
+                bare = u == nil
+                if let k = Service(rawValue: x) { s.open(k, u) }
+            case "watch": s.watch(x == "1", next: x == "next") // watch 1 / watch 0 / watch next
+            case "home": s.goHome()
+            case "look": _ = s.look(x)
+            default: break
+            }
+        }
+        try? FileManager.default.removeItem(atPath: path)
+    }
+
+    /// 地の色の明るさ(0 が黒、1 が白)
+    private static func tone(_ v: UIView?) -> Double {
+        var w: CGFloat = -1
+        if let v { v.backgroundColor?.resolvedColor(with: v.traitCollection).getWhite(&w, alpha: nil) }
+        return Double(w)
     }
 
     static func start(_ s: Shell) {
@@ -43,6 +84,7 @@ enum Demo {
 
     private static func tick() {
         guard let shell, let out = env["FUTA_STATE"] else { return }
+        obey(shell)
         if let since, Date().timeIntervalSince(since) < 4 { return } // 前の返事を待っている
         since = Date()
         n += 1
@@ -54,6 +96,16 @@ enum Demo {
         var o: [String: Any] = ["n": n, "w": b.width, "h": b.height, "insets": [i.left, i.right, i.top, i.bottom], "watching": shell.watching, "atSite": shell.atSite,
                                 "service": shell.site?.service.rawValue ?? "", "web": [f.minX, f.minY, f.width, f.height], "sheet": shell.presentedViewController != nil,
                                 "ios": UIDevice.current.systemVersion, "ver": Scripts.shared.pack.ver]
+        // 端末の持ち方(held)と画面の向き(face)は、合っていれば同じ数になる(縦 1、横 3 か 4)
+        let rail = shell.view.subviews.first { $0 is Rail }
+        let r = rail?.isHidden == false ? rail!.frame : .zero
+        o["step"] = shell.step.rawValue
+        o["held"] = UIDevice.current.orientation.rawValue
+        o["face"] = shell.view.window?.windowScene?.interfaceOrientation.rawValue ?? 0
+        o["rail"] = [r.minX, r.minY, r.width, r.height]
+        o["look"] = Keep.shared.look.rawValue
+        o["light"] = web.traitCollection.userInterfaceStyle == .light
+        o["tone"] = [tone(rail), tone(shell.view)]
         let write = {
             since = nil
             guard JSONSerialization.isValidJSONObject(o), let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }

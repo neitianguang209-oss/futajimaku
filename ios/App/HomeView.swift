@@ -43,7 +43,8 @@ final class HomeView: NSObject {
     private var hello: [String: Any] {
         let k = Keep.shared
         return ["app": Build.number, "level": Scripts.level, "ver": Scripts.shared.pack.ver, "phone": Service.phone, "key": k.key, "watch": k.watch, "logs": k.json("logs") ?? [Any](),
-                "primeOther": k.primeOther, "clip": UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings, "last": shell?.site?.service.rawValue ?? ""]
+                "primeOther": k.primeOther, "clip": UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings, "last": shell?.site?.service.rawValue ?? "",
+                "look": k.look.rawValue, "prefs": k.json("prefs") ?? NSNull()]
     }
 }
 
@@ -72,6 +73,12 @@ extension HomeView: WKScriptMessageHandlerWithReply {
             replyHandler(true, nil)
         case "prime":
             Keep.shared.primeOther = b["other"] as? Bool ?? false
+            replyHandler(true, nil)
+        case "look":
+            guard shell?.look(b["style"]) == true else { return replyHandler(nil, "知らない明るさです") }
+            replyHandler(true, nil)
+        case "prefs":
+            if let v = b["value"] { Keep.shared.set(v, "prefs") }
             replyHandler(true, nil)
         case "clear":
             guard let s else { return replyHandler(nil, "どのサービスか分かりません") }
