@@ -12,6 +12,18 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png?v=1">
 <link rel="apple-touch-icon" href="icons/icon-180.png?v=1">
+<script>
+// 明るさは、最初に描く前に決める(あとから決めると、開いた瞬間に端末の側の色が見える)。空なら端末の設定(新しいアプリでは、アプリの窓の明るさ)に従う
+window.futaLight = (v) => {
+  document.documentElement.dataset.light = v || '';
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = (v || m.media).includes('dark') ? '#000000' : '#f2f2f0';
+};
+try {
+  futaLight(JSON.parse(localStorage.getItem('futajimaku:light')));
+} catch (e) {}
+// アプリの中。明るさを受け取れる新しいアプリだと分かったら、home.js が外す
+if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome) document.documentElement.dataset.old = '';
+</script>
 <style>
 /* ホーム — 色と字は家計簿アプリにそろえる(黒・白・グレーに、アクセント1色) */
 :root {
@@ -29,6 +41,8 @@
   --pv: #1586cc;
   font-family: -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif;
 }
+:root[data-light='light'] { color-scheme: light; }
+:root[data-light='dark'] { color-scheme: dark; }
 :root[data-skin='mono'] { --accent: light-dark(#2b2b2b, #d9d9de); }
 :root[data-skin='forest'] { --accent: light-dark(#26804f, #43bd7d); }
 :root[data-skin='pink'] { --accent: light-dark(#d35c8a, #ef82ab); }
@@ -37,6 +51,10 @@
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
 body { font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; }
 body.lock { overflow: hidden; }
+/* 古いアプリでは、時計の字の色が端末の設定のまま変わらない。選んだ明るさが端末とちがうときだけ、時計の後ろに端末の側の色を敷く */
+body::before { position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; pointer-events: none; }
+@media (prefers-color-scheme: dark) { :root[data-old][data-light='light'] body::before { content: ''; background: #000000; } }
+@media (prefers-color-scheme: light) { :root[data-old][data-light='dark'] body::before { content: ''; background: #f2f2f0; } }
 /* 共通の合言葉の画面(aikotoba.js)に漏れないように、このページの中だけに効かせる */
 :where(.main, .sheet, .toast) :where(button, input) { font: inherit; color: inherit; }
 :where(.main, .sheet, .toast) :where(button) { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; text-align: inherit; }
@@ -54,6 +72,7 @@ body.lock { overflow: hidden; }
 .find { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 6px 0 13px; color: var(--ink3); }
 .find input { flex: 1; min-width: 0; height: 48px; border: 0; background: none; outline: none; font-size: 16px; color: var(--ink); -webkit-appearance: none; appearance: none; }
 .find input::-webkit-search-cancel-button { display: none; }
+.find input::placeholder { color: var(--ink3); } /* 決めないと、iPhone では薄すぎる(#a9a9a9) */
 .find:focus-within { border-color: var(--accent); }
 
 /* 3つのサービス */
@@ -70,15 +89,14 @@ body.lock { overflow: hidden; }
 h2 { font-size: 16px; font-weight: 800; margin: 24px 0 9px; display: flex; align-items: center; gap: 8px; min-height: 34px; }
 h2 span { font-size: 13px; font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
 h2 .pill { margin-left: auto; }
-.pill { min-height: 34px; padding: 0 13px; border-radius: 99px; background: var(--track); font-size: 12.5px; font-weight: 700; color: var(--ink2); display: inline-flex; align-items: center; }
-.pill.on { background: var(--accent); color: #fff; }
-:root[data-skin='mono'] .pill.on, :root[data-skin='mono'] .btn.main { color: var(--card); }
+.pill { min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); font-size: 12.5px; font-weight: 700; color: var(--ink2); display: inline-flex; align-items: center; }
+.pill.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--card)); color: var(--ink); } /* アクセントの地に白い字だと、小さい字はオレンジやダークで読みにくい */
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .note { padding: 14px 16px; font-size: 14px; color: var(--ink2); }
 .note b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
 .btn { min-height: 46px; padding: 0 18px; border-radius: 12px; background: var(--track); font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.btn.main { background: var(--accent); color: #fff; }
+.btn.main { background: var(--accent); color: var(--card); }
 .btn.small { min-height: 40px; font-size: 13.5px; padding: 0 13px; }
 .note .btn { margin-top: 11px; }
 
@@ -106,7 +124,7 @@ h2 .pill { margin-left: auto; }
 .word .n { font-size: 12.5px; color: var(--ink2); padding-right: 8px; }
 .word .l { font-size: 14px; margin-top: 6px; color: var(--ink2); padding-right: 8px; }
 .word .l b { color: var(--ink); font-weight: 700; }
-.word .j { font-size: 13px; color: var(--ink3); padding-right: 8px; }
+.word .j { font-size: 13px; color: var(--ink2); padding-right: 8px; }
 .word .ft { display: flex; align-items: center; margin-top: 3px; }
 .word .src { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink3); }
 .word .src span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -121,7 +139,7 @@ h2 .pill { margin-left: auto; }
 .set:last-child { border: 0; }
 .set h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--ink2); }
 .set p { margin: 0; font-size: 14px; }
-.set p.fine { font-size: 12.5px; color: var(--ink3); margin-top: 7px; }
+.set p.fine { font-size: 12.5px; color: var(--ink2); margin-top: 7px; }
 .set .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .set .row .on { background: var(--ink); color: var(--card); }
 .how { margin: 0; padding: 0; list-style: none; }
@@ -130,9 +148,17 @@ h2 .pill { margin-left: auto; }
 .how b { display: block; font-size: 14.5px; }
 .log { font-size: 12px; color: var(--ink2); white-space: pre-wrap; max-height: 46vh; overflow: auto; margin: 10px 0 0; font-family: inherit; }
 
-.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); transform: translateX(-50%); background: light-dark(#222, #f2f2f2); color: light-dark(#fff, #111); border-radius: 13px; padding: 5px 6px 5px 17px; min-height: 48px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; z-index: 40; max-width: calc(100% - 32px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
-.toast button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 800; color: light-dark(#ffb35c, #c65f00); white-space: nowrap; }
+.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); width: max-content; transform: translateX(-50%); background: light-dark(#222, #f2f2f2); color: light-dark(#fff, #111); border-radius: 13px; padding: 5px 6px 5px 17px; min-height: 48px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; z-index: 40; max-width: calc(100% - 32px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.toast button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 800; color: light-dark(#ffb35c, #ad5200); white-space: nowrap; }
 .toast span { padding-right: 10px; }
+
+/* 共通の合言葉の画面(aikotoba.js)は、端末の設定だけを見て色を決める。選んだ明るさに合わせ直す(色は aikotoba.js の2組のまま。下の小さい説明だけ、読めるように上の説明と同じ濃さにする) */
+:root .akt-box { background: light-dark(#fbf8f2, #2a2622); color: light-dark(#2b2620, #eee7dc); }
+:root .akt-box p, :root .akt-show { color: light-dark(#6b6258, #b9afa2); }
+:root .akt-fine { color: light-dark(#6b6258, #b9afa2) !important; }
+:root .akt-in { background: light-dark(#ffffff, #1f1c19); color: light-dark(#2b2620, #eee7dc); border-color: light-dark(#d8cfc2, #4a433b); }
+:root .akt-later { background: light-dark(#ece5da, #3a342e); color: light-dark(#4d453c, #ddd3c6); }
+:root .akt-err { color: light-dark(#b23a2a, #f08c78); }
 </style>
 <script data-app="ふたじまく">
 /* 自作アプリ共通の合言葉ログイン(どのアプリにも同じ中身のファイルを置く。正本は tools/aikotoba/aikotoba.js)
@@ -706,6 +732,15 @@ h2 .pill { margin-left: auto; }
 
   /* ---------- 設定と使い方 ---------- */
 
+  // 明るさ。受け取れる新しいアプリ(返事に look が入る)ではアプリが、古いアプリとブラウザではこのページが覚える
+  const LIGHTS = { '': '自動', light: 'ライト', dark: 'ダーク' };
+  const light = () => (info && info.look ? info.look.replace('auto', '') : store.get('light', ''));
+  function pickLight(v) {
+    window.futaLight(v);
+    if (!info || !info.look) return store.set('light', v);
+    info.look = v || 'auto';
+    native('look', { style: info.look }).catch(say);
+  }
   const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
   const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
   let sheet = null;
@@ -726,13 +761,15 @@ h2 .pill { margin-left: auto; }
     ['左の「もう一度」', '1回押すと今の文の頭から。もう1回押すと、その文だけゆっくり。すばやく続けて押すと1つ前の文。長押しで、やめるまでくり返し。'],
     ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
     ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
+    ['字幕の左の（名前）', 'だれのセリフかを出します。名前を押すと、どんな人かが出ます。AI が台本を読んで当てるので、はじめての作品では出るまで1〜2分かかり、まちがうこともあります(YouTube では、字幕に書いてあるときだけ)。'],
+    ['英語のむずかしさ', '動画の画面の「設定」で、英語の字幕を「高校くらい」「中学くらい」のやさしい言い方に変えられます。「元」を押すと、もとのセリフが出ます。'],
     ['画面の左右を2回', '左は1つ前の文、右は次の文。まん中は止める・流す。'],
     ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。'],
   ];
   const INSTALL = [
     ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
     ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
-    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。7日ごとの入れ直しは、同じ Wi-Fi にいれば自動です。'],
+    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。入れてから7日で使えなくなるので、その前に1回、iPhone・iPad をパソコンにケーブルでつなぎます(Sideloadly が動いていれば、自動で入れ直されます)。'],
   ];
   const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
 
@@ -746,6 +783,7 @@ h2 .pill { margin-left: auto; }
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
+        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
@@ -777,6 +815,14 @@ h2 .pill { margin-left: auto; }
     } catch (e) {
       return;
     }
+    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。古いアプリで選んであった分は、ここで1回だけ渡す
+    if (info.look) {
+      delete document.documentElement.dataset.old;
+      const own = store.get('light', '');
+      store.set('light', '');
+      if (own && info.look === 'auto') pickLight(own);
+      else window.futaLight(light());
+    }
     // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
     if (info.key && !key()) window.Aikotoba.set(info.key);
     else if (key() && info.key !== key()) native('key', { value: key() }).catch(() => {});
@@ -791,6 +837,8 @@ h2 .pill { margin-left: auto; }
       pull();
     }
   };
+  // 新しいアプリの明るさは窓ごと変わり、ここには端末の設定の変化として届く。字幕の画面で変えて戻ったとき、返事を待つ間に前の色を見せない
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => info && info.look && window.futaLight(''));
   skin();
   paint();
   window.futaShown();

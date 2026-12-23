@@ -14,6 +14,8 @@
   --pv: #1586cc;
   font-family: -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', system-ui, sans-serif;
 }
+:root[data-light='light'] { color-scheme: light; }
+:root[data-light='dark'] { color-scheme: dark; }
 :root[data-skin='mono'] { --accent: light-dark(#2b2b2b, #d9d9de); }
 :root[data-skin='forest'] { --accent: light-dark(#26804f, #43bd7d); }
 :root[data-skin='pink'] { --accent: light-dark(#d35c8a, #ef82ab); }
@@ -22,6 +24,10 @@
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
 body { font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; }
 body.lock { overflow: hidden; }
+/* 古いアプリでは、時計の字の色が端末の設定のまま変わらない。選んだ明るさが端末とちがうときだけ、時計の後ろに端末の側の色を敷く */
+body::before { position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; pointer-events: none; }
+@media (prefers-color-scheme: dark) { :root[data-old][data-light='light'] body::before { content: ''; background: #000000; } }
+@media (prefers-color-scheme: light) { :root[data-old][data-light='dark'] body::before { content: ''; background: #f2f2f0; } }
 /* 共通の合言葉の画面(aikotoba.js)に漏れないように、このページの中だけに効かせる */
 :where(.main, .sheet, .toast) :where(button, input) { font: inherit; color: inherit; }
 :where(.main, .sheet, .toast) :where(button) { background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; text-align: inherit; }
@@ -39,6 +45,7 @@ body.lock { overflow: hidden; }
 .find { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 0 6px 0 13px; color: var(--ink3); }
 .find input { flex: 1; min-width: 0; height: 48px; border: 0; background: none; outline: none; font-size: 16px; color: var(--ink); -webkit-appearance: none; appearance: none; }
 .find input::-webkit-search-cancel-button { display: none; }
+.find input::placeholder { color: var(--ink3); } /* 決めないと、iPhone では薄すぎる(#a9a9a9) */
 .find:focus-within { border-color: var(--accent); }
 
 /* 3つのサービス */
@@ -55,15 +62,14 @@ body.lock { overflow: hidden; }
 h2 { font-size: 16px; font-weight: 800; margin: 24px 0 9px; display: flex; align-items: center; gap: 8px; min-height: 34px; }
 h2 span { font-size: 13px; font-weight: 700; color: var(--ink3); font-variant-numeric: tabular-nums; }
 h2 .pill { margin-left: auto; }
-.pill { min-height: 34px; padding: 0 13px; border-radius: 99px; background: var(--track); font-size: 12.5px; font-weight: 700; color: var(--ink2); display: inline-flex; align-items: center; }
-.pill.on { background: var(--accent); color: #fff; }
-:root[data-skin='mono'] .pill.on, :root[data-skin='mono'] .btn.main { color: var(--card); }
+.pill { min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); font-size: 12.5px; font-weight: 700; color: var(--ink2); display: inline-flex; align-items: center; }
+.pill.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--card)); color: var(--ink); } /* アクセントの地に白い字だと、小さい字はオレンジやダークで読みにくい */
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .note { padding: 14px 16px; font-size: 14px; color: var(--ink2); }
 .note b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
 .btn { min-height: 46px; padding: 0 18px; border-radius: 12px; background: var(--track); font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.btn.main { background: var(--accent); color: #fff; }
+.btn.main { background: var(--accent); color: var(--card); }
 .btn.small { min-height: 40px; font-size: 13.5px; padding: 0 13px; }
 .note .btn { margin-top: 11px; }
 
@@ -91,7 +97,7 @@ h2 .pill { margin-left: auto; }
 .word .n { font-size: 12.5px; color: var(--ink2); padding-right: 8px; }
 .word .l { font-size: 14px; margin-top: 6px; color: var(--ink2); padding-right: 8px; }
 .word .l b { color: var(--ink); font-weight: 700; }
-.word .j { font-size: 13px; color: var(--ink3); padding-right: 8px; }
+.word .j { font-size: 13px; color: var(--ink2); padding-right: 8px; }
 .word .ft { display: flex; align-items: center; margin-top: 3px; }
 .word .src { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink3); }
 .word .src span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -106,7 +112,7 @@ h2 .pill { margin-left: auto; }
 .set:last-child { border: 0; }
 .set h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--ink2); }
 .set p { margin: 0; font-size: 14px; }
-.set p.fine { font-size: 12.5px; color: var(--ink3); margin-top: 7px; }
+.set p.fine { font-size: 12.5px; color: var(--ink2); margin-top: 7px; }
 .set .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .set .row .on { background: var(--ink); color: var(--card); }
 .how { margin: 0; padding: 0; list-style: none; }
@@ -115,6 +121,14 @@ h2 .pill { margin-left: auto; }
 .how b { display: block; font-size: 14.5px; }
 .log { font-size: 12px; color: var(--ink2); white-space: pre-wrap; max-height: 46vh; overflow: auto; margin: 10px 0 0; font-family: inherit; }
 
-.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); transform: translateX(-50%); background: light-dark(#222, #f2f2f2); color: light-dark(#fff, #111); border-radius: 13px; padding: 5px 6px 5px 17px; min-height: 48px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; z-index: 40; max-width: calc(100% - 32px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
-.toast button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 800; color: light-dark(#ffb35c, #c65f00); white-space: nowrap; }
+.toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); width: max-content; transform: translateX(-50%); background: light-dark(#222, #f2f2f2); color: light-dark(#fff, #111); border-radius: 13px; padding: 5px 6px 5px 17px; min-height: 48px; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; z-index: 40; max-width: calc(100% - 32px); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.toast button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 800; color: light-dark(#ffb35c, #ad5200); white-space: nowrap; }
 .toast span { padding-right: 10px; }
+
+/* 共通の合言葉の画面(aikotoba.js)は、端末の設定だけを見て色を決める。選んだ明るさに合わせ直す(色は aikotoba.js の2組のまま。下の小さい説明だけ、読めるように上の説明と同じ濃さにする) */
+:root .akt-box { background: light-dark(#fbf8f2, #2a2622); color: light-dark(#2b2620, #eee7dc); }
+:root .akt-box p, :root .akt-show { color: light-dark(#6b6258, #b9afa2); }
+:root .akt-fine { color: light-dark(#6b6258, #b9afa2) !important; }
+:root .akt-in { background: light-dark(#ffffff, #1f1c19); color: light-dark(#2b2620, #eee7dc); border-color: light-dark(#d8cfc2, #4a433b); }
+:root .akt-later { background: light-dark(#ece5da, #3a342e); color: light-dark(#4d453c, #ddd3c6); }
+:root .akt-err { color: light-dark(#b23a2a, #f08c78); }

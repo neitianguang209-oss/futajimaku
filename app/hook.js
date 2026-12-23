@@ -461,7 +461,43 @@
       const bad = (j.globalError && j.globalError.code) || (j.timedTextUrls && j.timedTextUrls.error && j.timedTextUrls.error.code) || '';
       return { id, list, len, audio, def, bad, has: !!(tt.subtitleUrls || (j.timedTextUrls && j.timedTextUrls.result)) };
     }
-    watchNet(isRes, (url, t, req) => {
+    // 公式の出演者の一覧(X-Ray)。再生を始めると、サイトが自分で取りに行く。だれのセリフかを当てる手がかりに、役名と、画面にいる時間だけを写す
+    const isXray = (u) => /\/swift\/page\/xray/i.test(u);
+    function xray(url, t) {
+      const who = {};
+      const parts = [];
+      let deep = 0;
+      (function walk(o) {
+        if (!o || typeof o !== 'object' || deep > 60) return;
+        deep++;
+        if (!Array.isArray(o)) {
+          const m = o.item && o.item.textMap;
+          if (m && typeof o.id === 'string' && o.id.startsWith('/name/')) who[o.id] = [String(m.PRIMARY || ''), String(m.SECONDARY || '')];
+          for (const p of Array.isArray(o.partitionedChangeList) ? o.partitionedChangeList : []) if (p && p.timeRange) parts.push(p);
+        }
+        for (const x of Object.values(o)) walk(x);
+        deep--;
+      })(parse.call(JSON, t));
+      const on = [];
+      const isMan = (x) => typeof x === 'string' && x.startsWith('/name/');
+      parts.forEach((p) => {
+        const ids = (p.initialItemIds || []).filter(isMan);
+        on.push([+p.timeRange.startTime, ids.slice()]);
+        for (const c of (p.changesCollection || []).filter((x) => x && isMan(x.itemId)).sort((a, b) => a.timePosition - b.timePosition)) {
+          if (/remove/i.test(c.changeType || '')) ids.splice(0, ids.length, ...ids.filter((x) => x !== c.itemId));
+          else if (!ids.includes(c.itemId)) ids.push(c.itemId);
+          on.push([+c.timePosition, ids.slice()]);
+        }
+      });
+      return { q: new URL(url, location.href).search.slice(0, 600), who, on: on.filter((x) => x[0] >= 0).sort((a, b) => a[0] - b[0]).slice(0, 6000), size: t.length };
+    }
+    // fetch を包むのは1回だけ(2回包むと、先の1つが効かなくなる)
+    watchNet((u) => isRes(u) || isXray(u), (url, t, req) => {
+      if (isXray(url)) {
+        const x = quiet(() => xray(url, t));
+        if (x) tell('xray', { k: 'xray', ...x });
+        return;
+      }
       const r = quiet(() => read(url, t));
       if (!r || !r.id) return;
       if (req.body) {

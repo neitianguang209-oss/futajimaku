@@ -334,6 +334,15 @@
 
   /* ---------- 設定と使い方 ---------- */
 
+  // 明るさ。受け取れる新しいアプリ(返事に look が入る)ではアプリが、古いアプリとブラウザではこのページが覚える
+  const LIGHTS = { '': '自動', light: 'ライト', dark: 'ダーク' };
+  const light = () => (info && info.look ? info.look.replace('auto', '') : store.get('light', ''));
+  function pickLight(v) {
+    window.futaLight(v);
+    if (!info || !info.look) return store.set('light', v);
+    info.look = v || 'auto';
+    native('look', { style: info.look }).catch(say);
+  }
   const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
   const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
   let sheet = null;
@@ -354,13 +363,15 @@
     ['左の「もう一度」', '1回押すと今の文の頭から。もう1回押すと、その文だけゆっくり。すばやく続けて押すと1つ前の文。長押しで、やめるまでくり返し。'],
     ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
     ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
+    ['字幕の左の（名前）', 'だれのセリフかを出します。名前を押すと、どんな人かが出ます。AI が台本を読んで当てるので、はじめての作品では出るまで1〜2分かかり、まちがうこともあります(YouTube では、字幕に書いてあるときだけ)。'],
+    ['英語のむずかしさ', '動画の画面の「設定」で、英語の字幕を「高校くらい」「中学くらい」のやさしい言い方に変えられます。「元」を押すと、もとのセリフが出ます。'],
     ['画面の左右を2回', '左は1つ前の文、右は次の文。まん中は止める・流す。'],
     ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。'],
   ];
   const INSTALL = [
     ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
     ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
-    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。7日ごとの入れ直しは、同じ Wi-Fi にいれば自動です。'],
+    ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。入れてから7日で使えなくなるので、その前に1回、iPhone・iPad をパソコンにケーブルでつなぎます(Sideloadly が動いていれば、自動で入れ直されます)。'],
   ];
   const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
 
@@ -374,6 +385,7 @@
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
+        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
@@ -405,6 +417,14 @@
     } catch (e) {
       return;
     }
+    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。古いアプリで選んであった分は、ここで1回だけ渡す
+    if (info.look) {
+      delete document.documentElement.dataset.old;
+      const own = store.get('light', '');
+      store.set('light', '');
+      if (own && info.look === 'auto') pickLight(own);
+      else window.futaLight(light());
+    }
     // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
     if (info.key && !key()) window.Aikotoba.set(info.key);
     else if (key() && info.key !== key()) native('key', { value: key() }).catch(() => {});
@@ -419,6 +439,8 @@
       pull();
     }
   };
+  // 新しいアプリの明るさは窓ごと変わり、ここには端末の設定の変化として届く。字幕の画面で変えて戻ったとき、返事を待つ間に前の色を見せない
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => info && info.look && window.futaLight(''));
   skin();
   paint();
   window.futaShown();

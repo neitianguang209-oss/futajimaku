@@ -251,13 +251,151 @@
     const cjk = CJK.test(lang || '');
     // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・名前のあと・文の終わりと次の文のあいだにあって、中身が文になっていないものだけ
     t = t.replace(/\[[^\]]*\]|［[^］]*］/g, '');
-    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\((?![^)]*[.?!]\))[^)]*\)|(?<=(?:[.?!…♪"”)]|[A-Z]:)\s*)\((?![^)]*[.?!]\))[^)]*\)(?=\s*(?:$|[-–—♪("“A-Z]))|\([^)]*\)(?=:)/gm, '$1');
+    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*(?:\ue000\d+\ue001)?\s*)\((?![^)]*[.?!]\))[^)]*\)|(?<=(?:[.?!…♪"”)]|[A-Z]:)\s*)\((?![^)]*[.?!]\))[^)]*\)(?=\s*(?:$|[-–—♪("“A-Z]))|\([^)]*\)(?=:)/gm, '$1');
     const ls = t.split('\n').map((x) => {
       if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:(?!\d)\s*/, '$1');
       x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
       return /^[-–—−－‐♪♫#\s:.…]*$/.test(x) ? '' : x;
     });
     return ls.filter(Boolean).join('\n');
+  }
+
+  /* ---------- だれが話しているか(字幕に付いている名札) ---------- */
+
+  // 名札は [Dana]・（みのり）・[영희]・JOHN: のように、行の頭に付く。同じ形で [door slams] のような音の説明も来るので、
+  // 「すぐあとにセリフが続くか」「中身が名前らしいか」で見分ける
+  const TAG = /^[[(（［]([^\])）］]{1,60})[\])）］]\s*[:：]?\s*(.*)$/;
+  const CAPS = /^([A-Z][A-Z0-9.'’&# -]{1,28}?)(?: \([^)]+\))?:(?!\d)\s*(.*)$/;
+  const NOTNAME = /^(?:NOTE|WARNING|P\.?S|LOOK|LISTEN|REMEMBER|QUESTION|ANSWER|STEP|RULE|CHAPTER|EPISODE|PART|TIME|DATE|SUBJECT|RE|FACT|OPTION|PLAN|ALSO|OKAY|OK|AND|BUT|SO|NO|YES|TODAY|TOMORROW|BREAKING NEWS|MUSIC|TRANSLATION)\b/;
+  // 名前の無い人(man 1・male voice・police officer など)。右は日本語での書き方
+  const ROLE = { man: '男', woman: '女', boy: '男の子', girl: '女の子', child: '子ども', kid: '子ども', baby: '赤ちゃん', person: '人', people: '人々', men: '男たち', women: '女たち', boys: '男の子たち', girls: '女の子たち', children: '子どもたち', kids: '子どもたち', crowd: '大勢', audience: '客席', all: 'みんな', both: '2人', everyone: 'みんな', group: 'みんな', voice: '声', narrator: '語り', announcer: 'アナウンス', reporter: '記者', newscaster: 'キャスター', anchor: 'キャスター', host: '司会', interviewer: '聞き手', operator: 'オペレーター', dispatcher: '指令係', officer: '警官', cop: '警官', detective: '刑事', agent: '捜査官', guard: '警備員', soldier: '兵士', captain: '隊長', sergeant: '軍曹', pilot: '操縦士', driver: '運転手', doctor: '医者', nurse: '看護師', patient: '患者', teacher: '先生', student: '生徒', professor: '教授', principal: '校長', coach: 'コーチ', judge: '裁判官', lawyer: '弁護士', attorney: '弁護士', bailiff: '廷吏', clerk: '店員', cashier: 'レジの人', waiter: '店員', waitress: '店員', bartender: 'バーテン', chef: '料理人', servant: '召使い', priest: '神父', king: '王', queen: '女王', mother: '母', father: '父', mom: '母', dad: '父', son: '息子', daughter: '娘', brother: '兄弟', sister: '姉妹', grandma: '祖母', grandpa: '祖父', speaker: '話し手', computer: 'コンピューター', robot: 'ロボット', recording: '録音', tv: 'テレビ', television: 'テレビ', radio: 'ラジオ', phone: '電話', intercom: '放送', pa: '放送' };
+  const SIDE = { male: '男の', female: '女の', young: '若い', old: '年配の', older: '年配の', elderly: '年配の', little: '小さな', first: '', second: '', third: '', the: '', tv: 'テレビの', radio: 'ラジオの', automated: '自動の', police: '警察の', news: 'ニュースの', flight: '機内の', shop: '店の', store: '店の' };
+  const PERSON = new RegExp('^((?:(?:' + Object.keys(SIDE).join('|') + ') )*)(' + Object.keys(ROLE).join('|') + ')(?: ?#?(\\d+))?(?:,? (?:on|over|through|via|in|from) (.+))?$', 'i');
+  const NOISE = /\b(?:\w+ing|laugh(?:s|ter)?|chuckles?|giggles?|sighs?|gasps?|grunts?|groans?|moans?|screams?|shouts?|yells?|cries|sobs?|sniff(?:s|les)?|coughs?|snores?|whispers?|mutters?|clears|exhales?|inhales?|breathes?|scoffs?|hums?|sings?|whistles?|gulps?|hiccups?|burps?|applause|cheers?|chatter|silence|music|song|plays?|stops?|starts?|continues?|fades?|swells?|ends?|rings?|buzz(?:es)?|beeps?|chimes?|dings?|clicks?|clacks?|clatters?|creaks?|slams?|opens?|closes?|knocks?|thuds?|bangs?|crash(?:es)?|explo(?:des|sion)|gunshots?|gunfire|sirens?|thunder|rumbles?|roars?|barks?|neighs?|growls?|howls?|meows?|chirps?|footsteps|honks?|revs?|screech(?:es)?|shatters?|splash(?:es)?|rustles?|whoosh(?:es)?|inaudible|indistinct|crosstalk|foreign|speaks|hesitates|bleep|static)\b/i;
+  // -ing で終わる1語は、Sterling のような名前と、Laughing のような音の両方がある
+  const DOING = /^(?:laugh|chuckl|cry|sobb|scream|shout|yell|sigh|pant|gasp|groan|grunt|cough|sniff|sniffl|whisper|sing|humm|whistl|clapp|cheer|applaud|ring|buzz|beep|bark|knock|bang|thud|speak|talk|chatter|mutter|mumbl|breath|moan|snor|giggl|snicker|growl|roar|rumbl|crash|play|narrat|exhal|inhal|scoff|stammer|stutter|hesitat|chew|retch|wheez|whimper|wail|weep|squeal|squeak|creak|clatter|click|rustl|honk|revv|screech|splash|whirr|toll|tick|howl|hiss|purr|chirp|chant|murmur|pray|read|imitat|mimick|mock|gulp|yawn|chok|cackl|continu)ing$/i;
+  const TONGUE = /^(?:speaking |in )?(?:[A-Z][a-z]+ )?(?:english|spanish|french|german|italian|japanese|korean|chinese|mandarin|cantonese|russian|arabic|portuguese|hindi|latin|foreign language|sign language)(?: accent)?$/i;
+  const JA_ROLE = /^(?:若い|年配の|中年の|老いた)?(?:男|女|男性|女性|男の子|女の子|少年|少女|子供|子ども|老人|老婆|客|店員|店主|教師|先生|生徒|医師|医者|看護師|刑事|警官|警察官|兵士|運転手|司会|司会者|記者|アナウンサー|キャスター|ナレーター|ナレーション|母|父|兄|弟|姉|妹|祖母|祖父|一同|全員|皆|みんな|[0-9０-９一二三四五六七八九十]+人)(?:たち|達)?(?:の声)?[ \u3000]?[0-9A-Z０-９Ａ-Ｚ]{0,2}$/;
+  const JA_NOISE = /(?:音|声|笑い|笑う|泣き|ため息|溜め息|吐息|息|息遣い|悲鳴|歓声|拍手|雷鳴|銃声|爆発|音楽|曲|歌|いびき|うめき|せき|咳|咳払い|くしゃみ|舌打ち|ノック|ざわめき|どよめき|サイレン|チャイム|ベル|着信|鳴き|遠吠え|沈黙|静寂|無音|発言|語)$|^(?:BGM|ＢＧＭ)|♪|(?:で|ながら|つつ|まま|ように|げに|そうに)$|[一-龯々](?:った|いた|んだ|した|る|って|いて|んで|して)$/;
+  const JA_NAME = /^(?:花|莉|美|詩|奏|鈴|琴|彩|綾|紫|天|朱|亜|羽|心|海|愛|希|結|凛|寿|茉|真|初|玲|梨|里|和|千|怜|絢|澄|叶)音$|^(?:美|千|優|結|由|里|万|詩)歌$/; // 音・歌 で終わる名前
+  const KO_ROLE = /^(?:남자|여자|소년|소녀|아이|남자아이|여자아이|노인|경찰|의사|간호사|기자|앵커|손님|직원|선생님|함께|모두|일동|내레이션)\s?\d*$/;
+  const KO_NOISE = /(?: - |다$|음$|소리$|웃음|재채기|기침|한숨|비명|박수|음악|효과음|며$|말투로$|♪)/;
+
+  const AGE = /^(?:(?:young|old|older|little|teen|adult|real|fake) )+(?=[A-Z])/i; // young Sam
+
+  // かっこの中身は何か。'name'=名前、'role'=名前の無い人、''=音の説明など
+  function tagKind(x) {
+    x = x.trim();
+    if (/♪|["“”]/.test(x)) return '';
+    if (/[가-힣]/.test(x)) return KO_ROLE.test(x.split('/')[0]) ? 'role' : KO_NOISE.test(x.split('/')[0]) ? '' : 'name';
+    if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(x)) {
+      x = x.replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '');
+      return JA_ROLE.test(x) ? 'role' : JA_NOISE.test(x) && !JA_NAME.test(x) ? '' : 'name';
+    }
+    if (TONGUE.test(x)) return '';
+    if (PERSON.test(x)) return 'role';
+    x = x.replace(AGE, '');
+    if (/^[A-Z]\S*ing$/i.test(x)) return /^[A-Z]/.test(x) && !DOING.test(x) ? 'name' : '';
+    if (NOISE.test(x) || !/^[A-Z]/.test(x)) return '';
+    const n = x.replace(/,? (?:on|over|through|via|in|from) .+$/, '');
+    return /^[A-Z]\S*(?:(?: |, | and | & )(?:[A-Z]\S*|\d+|de|van|von|da|the|and)){0,4}$/.test(n) ? 'name' : '';
+  }
+  // 名札を、画面に出す呼び名に直す(電話ごし、などは落とす)
+  function tagName(x) {
+    x = x.trim();
+    const m = PERSON.exec(x);
+    if (m) {
+      const far = /\b(?:tv|television)\b/i.test(m[4] || '') ? 'テレビの' : /\bradio\b/i.test(m[4] || '') ? '無線の' : /\bphone\b/i.test(m[4] || '') ? '電話の' : '';
+      return far + m[1].toLowerCase().split(' ').filter(Boolean).map((a) => SIDE[a]).join('') + ROLE[m[2].toLowerCase()] + (m[3] || '');
+    }
+    x = x.replace(AGE, '').replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '').replace(/,? (?:on|over|through|via|in|from) .+$/, '').split('/')[0];
+    return /[a-z]/.test(x) ? x : x.toLowerCase().replace(/(^|[ .'’-])([a-z])/g, (y, a, b) => a + b.toUpperCase());
+  }
+
+  // 1枚の字幕を、話し手ごとに分ける。[{ t: 言葉, d: もとの「-」, k: 何人めか(セリフでなければ -1), tag, role }]
+  //   keep=音の説明も残す、named=名札を外して tag に入れる(偽なら、音の説明と同じに扱う)
+  function says(text, lang, keep, named) {
+    const cjk = CJK.test(lang || '');
+    const tags = [];
+    let ls = text.split('\n');
+    if (named) {
+      let late = false; // 2行目より下に名札がある=2人の会話
+      ls = ls.map((l, i) => {
+        const m = /^((?:[-–—−－‐‑ー]|(?:>|＞){2,3})?\s*)(.*)$/.exec(l);
+        const n = ls[i + 1];
+        const more = !!n && !DASH.test(n) && !TAG.test(n);
+        const b = TAG.exec(m[2]);
+        let kind = '';
+        let rest = '';
+        let tag = '';
+        if (b) {
+          kind = b[2].trim() || more ? tagKind(b[1]) : '';
+          tag = b[1];
+          rest = b[2];
+        } else if (!cjk) {
+          const c = CAPS.exec(m[2]);
+          if (c && !NOTNAME.test(c[1]) && (c[2] || more)) {
+            kind = PERSON.test(c[1]) ? 'role' : 'name';
+            tag = c[1];
+            rest = c[2];
+          }
+        }
+        if (!kind) return l;
+        if (i) late = true;
+        tags.push({ tag, role: kind === 'role' });
+        return (/^[>＞]/.test(m[1]) ? '' : m[1]) + '\ue000' + (tags.length - 1) + '\ue001' + rest;
+      });
+      if (late && !ls.some((l) => DASH.test(l))) ls = ls.map((l, i) => (!i || l[0] === '\ue000' ? '- ' + l : l));
+    }
+    const t = ls.join('\n');
+    const out = [];
+    let k = 0;
+    for (const l of flow(keep ? t : noSfx(t, lang), lang).split('\n')) {
+      const m = /\ue000(\d+)\ue001/.exec(l);
+      const x = l.replace(/\ue000\d+\ue001\s*/g, '');
+      const d = DASH.test(x) ? /^[-–—−－‐‑ー]\s*/.exec(x)[0] : '';
+      const w = x.slice(d.length).trim();
+      if (!w || /^[-–—−－‐:.…\s]*$/.test(w)) continue;
+      const talk = !/^[♪♫#]/.test(w) && (!keep || !!noSfx(w, lang));
+      out.push({ t: w, d, k: talk ? k++ : -1, ...(m ? tags[+m[1]] : { tag: '', role: false }) });
+    }
+    // 「—and then」のように、前の文から続くしるしの線は、会話の線ではないので残す
+    if (out.length === 1 && /^[–—]$/.test(out[0].d)) out[0] = { ...out[0], t: out[0].d + out[0].t, d: '' };
+    return out;
+  }
+  // 分けたものを、ふつうの字幕の形に戻す
+  const joined = (ss) => (ss.length > 1 ? ss.map((x) => (x.d || '- ') + x.t).join('\n') : ss.length ? ss[0].t : '');
+
+  // 字幕の全部を、1人のセリフずつに分けて並べる。o=何枚めの字幕か、k=その中の何人めか
+  function turns(cues, lang) {
+    const out = [];
+    cues.forEach((c, o) => {
+      if (!c.sfx) for (const x of says(c.t, lang, false, true)) if (x.k >= 0) out.push({ o, k: x.k, s: c.s, e: c.e, t: x.t, tag: x.tag, role: x.role });
+    });
+    return out;
+  }
+
+  // やさしい言い方に直すときの1つ分に分ける。1人の文は、何枚かにまたがっていても1つにまとめ、2人の枚は1人ずつに分ける
+  //   [{ i, j: 何枚めから何枚めまで, k: 何人めか, s, e, t }]
+  function sentences(cues, lang) {
+    const ts = turns(cues, lang);
+    const out = [];
+    let run = [];
+    const flush = () => {
+      for (const u of units(run, lang)) {
+        const g = run.slice(u.i, u.j + 1);
+        out.push({ i: g[0].o, j: g[g.length - 1].o, k: 0, s: u.s, e: u.e, t: g.map((x) => x.t).join(' ') });
+      }
+      run = [];
+    };
+    ts.forEach((x, n) => {
+      const two = [ts[n - 1], ts[n + 1]].some((y) => y && y.o === x.o);
+      if (two || x.tag) flush();
+      if (two) out.push({ i: x.o, j: x.o, k: x.k, s: x.s, e: x.e, t: x.t });
+      else run.push(x);
+    });
+    flush();
+    return out;
   }
 
   /* ---------- 2言語を組にする ---------- */
@@ -498,5 +636,5 @@
     return { a: a.filter((t) => lang0(t.lang) === top), b };
   }
 
-  root.FutaCore = { rank, choose, unent, tidy, parseVtt, parseTtml, parseJson3, wordsToCues, cut, flow, noSfx, pair, at, show, lower, units, backTo, nextOf, tokens, lemmas };
+  root.FutaCore = { rank, choose, unent, tidy, parseVtt, parseTtml, parseJson3, wordsToCues, cut, flow, noSfx, tagKind, tagName, says, joined, turns, sentences, pair, at, show, lower, units, backTo, nextOf, tokens, lemmas };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

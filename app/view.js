@@ -388,13 +388,151 @@
     const cjk = CJK.test(lang || '');
     // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・名前のあと・文の終わりと次の文のあいだにあって、中身が文になっていないものだけ
     t = t.replace(/\[[^\]]*\]|［[^］]*］/g, '');
-    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\((?![^)]*[.?!]\))[^)]*\)|(?<=(?:[.?!…♪"”)]|[A-Z]:)\s*)\((?![^)]*[.?!]\))[^)]*\)(?=\s*(?:$|[-–—♪("“A-Z]))|\([^)]*\)(?=:)/gm, '$1');
+    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*(?:\ue000\d+\ue001)?\s*)\((?![^)]*[.?!]\))[^)]*\)|(?<=(?:[.?!…♪"”)]|[A-Z]:)\s*)\((?![^)]*[.?!]\))[^)]*\)(?=\s*(?:$|[-–—♪("“A-Z]))|\([^)]*\)(?=:)/gm, '$1');
     const ls = t.split('\n').map((x) => {
       if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:(?!\d)\s*/, '$1');
       x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
       return /^[-–—−－‐♪♫#\s:.…]*$/.test(x) ? '' : x;
     });
     return ls.filter(Boolean).join('\n');
+  }
+
+  /* ---------- だれが話しているか(字幕に付いている名札) ---------- */
+
+  // 名札は [Dana]・（みのり）・[영희]・JOHN: のように、行の頭に付く。同じ形で [door slams] のような音の説明も来るので、
+  // 「すぐあとにセリフが続くか」「中身が名前らしいか」で見分ける
+  const TAG = /^[[(（［]([^\])）］]{1,60})[\])）］]\s*[:：]?\s*(.*)$/;
+  const CAPS = /^([A-Z][A-Z0-9.'’&# -]{1,28}?)(?: \([^)]+\))?:(?!\d)\s*(.*)$/;
+  const NOTNAME = /^(?:NOTE|WARNING|P\.?S|LOOK|LISTEN|REMEMBER|QUESTION|ANSWER|STEP|RULE|CHAPTER|EPISODE|PART|TIME|DATE|SUBJECT|RE|FACT|OPTION|PLAN|ALSO|OKAY|OK|AND|BUT|SO|NO|YES|TODAY|TOMORROW|BREAKING NEWS|MUSIC|TRANSLATION)\b/;
+  // 名前の無い人(man 1・male voice・police officer など)。右は日本語での書き方
+  const ROLE = { man: '男', woman: '女', boy: '男の子', girl: '女の子', child: '子ども', kid: '子ども', baby: '赤ちゃん', person: '人', people: '人々', men: '男たち', women: '女たち', boys: '男の子たち', girls: '女の子たち', children: '子どもたち', kids: '子どもたち', crowd: '大勢', audience: '客席', all: 'みんな', both: '2人', everyone: 'みんな', group: 'みんな', voice: '声', narrator: '語り', announcer: 'アナウンス', reporter: '記者', newscaster: 'キャスター', anchor: 'キャスター', host: '司会', interviewer: '聞き手', operator: 'オペレーター', dispatcher: '指令係', officer: '警官', cop: '警官', detective: '刑事', agent: '捜査官', guard: '警備員', soldier: '兵士', captain: '隊長', sergeant: '軍曹', pilot: '操縦士', driver: '運転手', doctor: '医者', nurse: '看護師', patient: '患者', teacher: '先生', student: '生徒', professor: '教授', principal: '校長', coach: 'コーチ', judge: '裁判官', lawyer: '弁護士', attorney: '弁護士', bailiff: '廷吏', clerk: '店員', cashier: 'レジの人', waiter: '店員', waitress: '店員', bartender: 'バーテン', chef: '料理人', servant: '召使い', priest: '神父', king: '王', queen: '女王', mother: '母', father: '父', mom: '母', dad: '父', son: '息子', daughter: '娘', brother: '兄弟', sister: '姉妹', grandma: '祖母', grandpa: '祖父', speaker: '話し手', computer: 'コンピューター', robot: 'ロボット', recording: '録音', tv: 'テレビ', television: 'テレビ', radio: 'ラジオ', phone: '電話', intercom: '放送', pa: '放送' };
+  const SIDE = { male: '男の', female: '女の', young: '若い', old: '年配の', older: '年配の', elderly: '年配の', little: '小さな', first: '', second: '', third: '', the: '', tv: 'テレビの', radio: 'ラジオの', automated: '自動の', police: '警察の', news: 'ニュースの', flight: '機内の', shop: '店の', store: '店の' };
+  const PERSON = new RegExp('^((?:(?:' + Object.keys(SIDE).join('|') + ') )*)(' + Object.keys(ROLE).join('|') + ')(?: ?#?(\\d+))?(?:,? (?:on|over|through|via|in|from) (.+))?$', 'i');
+  const NOISE = /\b(?:\w+ing|laugh(?:s|ter)?|chuckles?|giggles?|sighs?|gasps?|grunts?|groans?|moans?|screams?|shouts?|yells?|cries|sobs?|sniff(?:s|les)?|coughs?|snores?|whispers?|mutters?|clears|exhales?|inhales?|breathes?|scoffs?|hums?|sings?|whistles?|gulps?|hiccups?|burps?|applause|cheers?|chatter|silence|music|song|plays?|stops?|starts?|continues?|fades?|swells?|ends?|rings?|buzz(?:es)?|beeps?|chimes?|dings?|clicks?|clacks?|clatters?|creaks?|slams?|opens?|closes?|knocks?|thuds?|bangs?|crash(?:es)?|explo(?:des|sion)|gunshots?|gunfire|sirens?|thunder|rumbles?|roars?|barks?|neighs?|growls?|howls?|meows?|chirps?|footsteps|honks?|revs?|screech(?:es)?|shatters?|splash(?:es)?|rustles?|whoosh(?:es)?|inaudible|indistinct|crosstalk|foreign|speaks|hesitates|bleep|static)\b/i;
+  // -ing で終わる1語は、Sterling のような名前と、Laughing のような音の両方がある
+  const DOING = /^(?:laugh|chuckl|cry|sobb|scream|shout|yell|sigh|pant|gasp|groan|grunt|cough|sniff|sniffl|whisper|sing|humm|whistl|clapp|cheer|applaud|ring|buzz|beep|bark|knock|bang|thud|speak|talk|chatter|mutter|mumbl|breath|moan|snor|giggl|snicker|growl|roar|rumbl|crash|play|narrat|exhal|inhal|scoff|stammer|stutter|hesitat|chew|retch|wheez|whimper|wail|weep|squeal|squeak|creak|clatter|click|rustl|honk|revv|screech|splash|whirr|toll|tick|howl|hiss|purr|chirp|chant|murmur|pray|read|imitat|mimick|mock|gulp|yawn|chok|cackl|continu)ing$/i;
+  const TONGUE = /^(?:speaking |in )?(?:[A-Z][a-z]+ )?(?:english|spanish|french|german|italian|japanese|korean|chinese|mandarin|cantonese|russian|arabic|portuguese|hindi|latin|foreign language|sign language)(?: accent)?$/i;
+  const JA_ROLE = /^(?:若い|年配の|中年の|老いた)?(?:男|女|男性|女性|男の子|女の子|少年|少女|子供|子ども|老人|老婆|客|店員|店主|教師|先生|生徒|医師|医者|看護師|刑事|警官|警察官|兵士|運転手|司会|司会者|記者|アナウンサー|キャスター|ナレーター|ナレーション|母|父|兄|弟|姉|妹|祖母|祖父|一同|全員|皆|みんな|[0-9０-９一二三四五六七八九十]+人)(?:たち|達)?(?:の声)?[ \u3000]?[0-9A-Z０-９Ａ-Ｚ]{0,2}$/;
+  const JA_NOISE = /(?:音|声|笑い|笑う|泣き|ため息|溜め息|吐息|息|息遣い|悲鳴|歓声|拍手|雷鳴|銃声|爆発|音楽|曲|歌|いびき|うめき|せき|咳|咳払い|くしゃみ|舌打ち|ノック|ざわめき|どよめき|サイレン|チャイム|ベル|着信|鳴き|遠吠え|沈黙|静寂|無音|発言|語)$|^(?:BGM|ＢＧＭ)|♪|(?:で|ながら|つつ|まま|ように|げに|そうに)$|[一-龯々](?:った|いた|んだ|した|る|って|いて|んで|して)$/;
+  const JA_NAME = /^(?:花|莉|美|詩|奏|鈴|琴|彩|綾|紫|天|朱|亜|羽|心|海|愛|希|結|凛|寿|茉|真|初|玲|梨|里|和|千|怜|絢|澄|叶)音$|^(?:美|千|優|結|由|里|万|詩)歌$/; // 音・歌 で終わる名前
+  const KO_ROLE = /^(?:남자|여자|소년|소녀|아이|남자아이|여자아이|노인|경찰|의사|간호사|기자|앵커|손님|직원|선생님|함께|모두|일동|내레이션)\s?\d*$/;
+  const KO_NOISE = /(?: - |다$|음$|소리$|웃음|재채기|기침|한숨|비명|박수|음악|효과음|며$|말투로$|♪)/;
+
+  const AGE = /^(?:(?:young|old|older|little|teen|adult|real|fake) )+(?=[A-Z])/i; // young Sam
+
+  // かっこの中身は何か。'name'=名前、'role'=名前の無い人、''=音の説明など
+  function tagKind(x) {
+    x = x.trim();
+    if (/♪|["“”]/.test(x)) return '';
+    if (/[가-힣]/.test(x)) return KO_ROLE.test(x.split('/')[0]) ? 'role' : KO_NOISE.test(x.split('/')[0]) ? '' : 'name';
+    if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(x)) {
+      x = x.replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '');
+      return JA_ROLE.test(x) ? 'role' : JA_NOISE.test(x) && !JA_NAME.test(x) ? '' : 'name';
+    }
+    if (TONGUE.test(x)) return '';
+    if (PERSON.test(x)) return 'role';
+    x = x.replace(AGE, '');
+    if (/^[A-Z]\S*ing$/i.test(x)) return /^[A-Z]/.test(x) && !DOING.test(x) ? 'name' : '';
+    if (NOISE.test(x) || !/^[A-Z]/.test(x)) return '';
+    const n = x.replace(/,? (?:on|over|through|via|in|from) .+$/, '');
+    return /^[A-Z]\S*(?:(?: |, | and | & )(?:[A-Z]\S*|\d+|de|van|von|da|the|and)){0,4}$/.test(n) ? 'name' : '';
+  }
+  // 名札を、画面に出す呼び名に直す(電話ごし、などは落とす)
+  function tagName(x) {
+    x = x.trim();
+    const m = PERSON.exec(x);
+    if (m) {
+      const far = /\b(?:tv|television)\b/i.test(m[4] || '') ? 'テレビの' : /\bradio\b/i.test(m[4] || '') ? '無線の' : /\bphone\b/i.test(m[4] || '') ? '電話の' : '';
+      return far + m[1].toLowerCase().split(' ').filter(Boolean).map((a) => SIDE[a]).join('') + ROLE[m[2].toLowerCase()] + (m[3] || '');
+    }
+    x = x.replace(AGE, '').replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '').replace(/,? (?:on|over|through|via|in|from) .+$/, '').split('/')[0];
+    return /[a-z]/.test(x) ? x : x.toLowerCase().replace(/(^|[ .'’-])([a-z])/g, (y, a, b) => a + b.toUpperCase());
+  }
+
+  // 1枚の字幕を、話し手ごとに分ける。[{ t: 言葉, d: もとの「-」, k: 何人めか(セリフでなければ -1), tag, role }]
+  //   keep=音の説明も残す、named=名札を外して tag に入れる(偽なら、音の説明と同じに扱う)
+  function says(text, lang, keep, named) {
+    const cjk = CJK.test(lang || '');
+    const tags = [];
+    let ls = text.split('\n');
+    if (named) {
+      let late = false; // 2行目より下に名札がある=2人の会話
+      ls = ls.map((l, i) => {
+        const m = /^((?:[-–—−－‐‑ー]|(?:>|＞){2,3})?\s*)(.*)$/.exec(l);
+        const n = ls[i + 1];
+        const more = !!n && !DASH.test(n) && !TAG.test(n);
+        const b = TAG.exec(m[2]);
+        let kind = '';
+        let rest = '';
+        let tag = '';
+        if (b) {
+          kind = b[2].trim() || more ? tagKind(b[1]) : '';
+          tag = b[1];
+          rest = b[2];
+        } else if (!cjk) {
+          const c = CAPS.exec(m[2]);
+          if (c && !NOTNAME.test(c[1]) && (c[2] || more)) {
+            kind = PERSON.test(c[1]) ? 'role' : 'name';
+            tag = c[1];
+            rest = c[2];
+          }
+        }
+        if (!kind) return l;
+        if (i) late = true;
+        tags.push({ tag, role: kind === 'role' });
+        return (/^[>＞]/.test(m[1]) ? '' : m[1]) + '\ue000' + (tags.length - 1) + '\ue001' + rest;
+      });
+      if (late && !ls.some((l) => DASH.test(l))) ls = ls.map((l, i) => (!i || l[0] === '\ue000' ? '- ' + l : l));
+    }
+    const t = ls.join('\n');
+    const out = [];
+    let k = 0;
+    for (const l of flow(keep ? t : noSfx(t, lang), lang).split('\n')) {
+      const m = /\ue000(\d+)\ue001/.exec(l);
+      const x = l.replace(/\ue000\d+\ue001\s*/g, '');
+      const d = DASH.test(x) ? /^[-–—−－‐‑ー]\s*/.exec(x)[0] : '';
+      const w = x.slice(d.length).trim();
+      if (!w || /^[-–—−－‐:.…\s]*$/.test(w)) continue;
+      const talk = !/^[♪♫#]/.test(w) && (!keep || !!noSfx(w, lang));
+      out.push({ t: w, d, k: talk ? k++ : -1, ...(m ? tags[+m[1]] : { tag: '', role: false }) });
+    }
+    // 「—and then」のように、前の文から続くしるしの線は、会話の線ではないので残す
+    if (out.length === 1 && /^[–—]$/.test(out[0].d)) out[0] = { ...out[0], t: out[0].d + out[0].t, d: '' };
+    return out;
+  }
+  // 分けたものを、ふつうの字幕の形に戻す
+  const joined = (ss) => (ss.length > 1 ? ss.map((x) => (x.d || '- ') + x.t).join('\n') : ss.length ? ss[0].t : '');
+
+  // 字幕の全部を、1人のセリフずつに分けて並べる。o=何枚めの字幕か、k=その中の何人めか
+  function turns(cues, lang) {
+    const out = [];
+    cues.forEach((c, o) => {
+      if (!c.sfx) for (const x of says(c.t, lang, false, true)) if (x.k >= 0) out.push({ o, k: x.k, s: c.s, e: c.e, t: x.t, tag: x.tag, role: x.role });
+    });
+    return out;
+  }
+
+  // やさしい言い方に直すときの1つ分に分ける。1人の文は、何枚かにまたがっていても1つにまとめ、2人の枚は1人ずつに分ける
+  //   [{ i, j: 何枚めから何枚めまで, k: 何人めか, s, e, t }]
+  function sentences(cues, lang) {
+    const ts = turns(cues, lang);
+    const out = [];
+    let run = [];
+    const flush = () => {
+      for (const u of units(run, lang)) {
+        const g = run.slice(u.i, u.j + 1);
+        out.push({ i: g[0].o, j: g[g.length - 1].o, k: 0, s: u.s, e: u.e, t: g.map((x) => x.t).join(' ') });
+      }
+      run = [];
+    };
+    ts.forEach((x, n) => {
+      const two = [ts[n - 1], ts[n + 1]].some((y) => y && y.o === x.o);
+      if (two || x.tag) flush();
+      if (two) out.push({ i: x.o, j: x.o, k: x.k, s: x.s, e: x.e, t: x.t });
+      else run.push(x);
+    });
+    flush();
+    return out;
   }
 
   /* ---------- 2言語を組にする ---------- */
@@ -635,7 +773,7 @@
     return { a: a.filter((t) => lang0(t.lang) === top), b };
   }
 
-  root.FutaCore = { rank, choose, unent, tidy, parseVtt, parseTtml, parseJson3, wordsToCues, cut, flow, noSfx, pair, at, show, lower, units, backTo, nextOf, tokens, lemmas };
+  root.FutaCore = { rank, choose, unent, tidy, parseVtt, parseTtml, parseJson3, wordsToCues, cut, flow, noSfx, tagKind, tagName, says, joined, turns, sentences, pair, at, show, lower, units, backTo, nextOf, tokens, lemmas };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 /* ui.js */
 // 見る画面。動画の上に、字幕2段と親指で押すボタンを重ねる。
@@ -643,7 +781,8 @@
 //
 // つなぎ役 ad: { time(), duration(), playing(), play(), pause(), seek(秒), rate(速さ), ad(), title(), extra(), shift(秒)=字幕の時刻の直し }
 // ad() は、広告中なら 'ad'、サイトが何か聞いているなら 'ask'、見終わりの画面なら 'end'、ふだんは空
-// まわり env : { prefs(), savePrefs(p), dict(語,言語), explain(中身), save(中身), unsave(id), native(名前,中身), leave(), pick(段,字幕), audio(番号) }
+// まわり env : { prefs(), savePrefs(p), dict(語,言語), explain(中身), save(中身), unsave(id), native(名前,中身), leave(), pick(段,字幕), audio(番号),
+//   again()=字幕を入れ直す, whoNow()=名前のいまの様子の文, easy()=英語のむずかしさを変えた, look()=アプリ全体の明るさ(受け取れるアプリだけ), setLook(値) }
 //
 // YouTube などは innerHTML を使わせない(Trusted Types)ので、部品は1つずつ作る。
 (function (root) {
@@ -668,6 +807,7 @@
     loop: ['M6.5 8.5h9a3 3 0 0 1 3 3v.5M17.5 15.5h-9a3 3 0 0 1-3-3V12', 'M9 5.8 6.2 8.5 9 11.2M15 12.8l2.8 2.7L15 18.2'],
     book: ['M12 6.6C10.4 5.4 8 5 4.6 5v12.6c3.4 0 5.8.4 7.4 1.6 1.6-1.2 4-1.6 7.4-1.6V5C16 5 13.6 5.4 12 6.6z', 'M12 6.6v12.6'],
     skip: ['M5.5 6.2 13 12l-7.5 5.8zM13 6.2 20.5 12 13 17.8z'],
+    people: ['M9 11.3a3.3 3.3 0 1 0 0-6.6 3.3 3.3 0 0 0 0 6.6zM3.4 19c.3-3.2 2.5-5.1 5.6-5.1s5.3 1.9 5.6 5.1', 'M15.3 5a3.2 3.2 0 0 1 0 6M17.1 14.2c2 .6 3.2 2.3 3.5 4.8'],
   };
   function icon(name, size) {
     const s = document.createElementNS(NS, 'svg');
@@ -743,6 +883,9 @@
   color: #fff; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 :host(.on) { display: block; }
+/* カード・設定・一覧の色(動画の上に重ねる字やボタンは、どちらの明るさでも同じ) */
+.wrap { --pan: #18181a; --crd: #1c1c1e; --ink: #fff; --rule: rgba(255,255,255,.12); --key: rgba(255,255,255,.12); --onb: #fff; --ont: #111; --now: rgba(255,192,77,.2); --tap: rgba(255,255,255,.16); --mk: #ffc04d; --dim: .62; }
+.wrap.day { --pan: #fff; --crd: #fff; --ink: #1f1f1f; --rule: #e3e2df; --key: #efeeeb; --onb: #1f1f1f; --ont: #fff; --now: rgba(232,116,0,.14); --tap: rgba(0,0,0,.07); --mk: #d96a00; --dim: .74; }
 @media (orientation: portrait) { :host { --fs: min(4.9vw, 2.75vh); } }
 /* 2回押しで拡大しない指定。この箱(shadow)の中には外側の指定が届かないので、全部の部品に付ける */
 * { box-sizing: border-box; touch-action: manipulation; }
@@ -754,7 +897,7 @@ svg .f { fill: currentColor; }
 .touch { position: absolute; inset: 0; touch-action: none; }
 /* 層: パソコン用のページは縮めて表示される。そのとき iPhone は、層の一部だけを描き直すと、境目に細い線(消したはずの字の切れ端)を残す。
    そこで、変わる物を1つずつ別の層にして、いつも層ごと丸ごと描かせる。字(.leaf)は、変わるたびに新しい部品に取り替える */
-.leaf, .hide, .side, .round, .round svg, .shade, .top, .name, .ib, .seg button, .mid, .mid button, .mid svg, .bottom, .seek i, .seek u, .seek em, .chip, .card, .card > *, .panel, .ph, .opts button, .row.now, .toast, .extra button, .note { will-change: transform; }
+.leaf, .hide, .side, .round, .round svg, .shade, .top, .name, .ib, .seg button, .mid, .mid button, .mid svg, .bottom, .seek i, .seek u, .seek em, .chip, .card, .card > *, .panel, .ph, .opts button, .row.now, .pp, .toast, .extra button, .note { will-change: transform; }
 .leaf { display: block; }
 
 /* 字幕 */
@@ -768,6 +911,9 @@ svg .f { fill: currentColor; }
 .box .line .in { background: rgba(0,0,0,.74); padding: .1em .42em .12em; border-radius: .18em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .w { border-radius: .2em; padding: .16em .02em; margin: -.16em -.02em; cursor: pointer; }
 .w.sel { background: var(--accent); color: #1a1408; text-shadow: none; }
+/* だれのセリフか。セリフの左に(名前)。押す所は、字より上下に広くとる */
+.nm { display: inline-block; font-size: .74em; line-height: 1.2; padding: .46em .1em; margin: -.46em .12em -.46em -.2em; color: var(--c, #e9e9e9); cursor: pointer; white-space: nowrap; font-feature-settings: 'palt'; }
+.was { display: inline-block; font-size: .5em; font-weight: 700; line-height: 1; padding: .62em .95em; margin: -.3em 0 -.3em .8em; border-radius: 9em; background: rgba(0,0,0,.5); color: rgba(255,255,255,.86); text-shadow: none; vertical-align: .22em; }
 .hide { display: inline-flex; align-items: center; gap: .4em; font-size: .62em; font-weight: 600; padding: .32em .95em; border-radius: 9em; background: rgba(0,0,0,.46); color: rgba(255,255,255,.78); pointer-events: auto; min-height: 30px; }
 .hide::before { content: ''; width: .5em; height: .5em; border-radius: 50%; background: var(--accent); }
 .just { opacity: .78; }
@@ -800,7 +946,9 @@ svg .f { fill: currentColor; }
 .top .name small { display: block; font-size: 11px; font-weight: 500; opacity: .8; overflow: hidden; text-overflow: ellipsis; }
 .ib { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; flex: none; }
 .ib:active { background: rgba(255,255,255,.2); }
+.card .ib:active, .panel .ib:active { background: var(--tap); }
 .ib.lit { color: var(--accent); }
+.card .ib.lit { color: var(--mk); }
 .ib.lit svg .l { fill: currentColor; }
 .seg { display: flex; flex: none; border-radius: 11px; background: rgba(40,40,40,.72); padding: 3px; }
 .seg button { font-size: 13px; font-weight: 700; padding: 0 12px; height: 34px; display: flex; align-items: center; border-radius: 8px; color: rgba(255,255,255,.82); }
@@ -820,7 +968,7 @@ svg .f { fill: currentColor; }
 .chip.lit { background: var(--accent); color: #1a1408; }
 
 /* 単語の意味 */
-.card { position: absolute; left: 50%; transform: translateX(-50%); top: var(--cardt, auto); bottom: var(--cardb, 40%); width: min(460px, calc(100% - var(--l) - var(--r) - 16px)); max-height: var(--cardh, 60%); overflow: auto; overscroll-behavior: contain; background: #1c1c1e; border-radius: 16px; padding: 12px 14px 13px; box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
+.card { position: absolute; left: 50%; transform: translateX(-50%); top: var(--cardt, auto); bottom: var(--cardb, 40%); width: min(460px, calc(100% - var(--l) - var(--r) - 16px)); max-height: var(--cardh, 60%); overflow: auto; overscroll-behavior: contain; background: var(--crd); color: var(--ink); border-radius: 16px; padding: 12px 14px 13px; box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
 .card.on { display: block; animation: up .16s ease; }
 @keyframes up { from { transform: translate(-50%, 10px); } }
 .card .hd { display: flex; align-items: center; gap: 2px; }
@@ -828,30 +976,39 @@ svg .f { fill: currentColor; }
 .card .hd h3 small { font-size: 12px; font-weight: 500; opacity: .66; margin-left: 8px; }
 .card p { margin: 3px 0 0; font-size: 15.5px; line-height: 1.5; font-weight: 600; }
 .card p.q { font-weight: 500; font-size: 13.5px; opacity: .78; }
-.card p.h { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.13); }
+.card p.h { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
 .card p.h::before { content: 'この場面'; box-sizing: border-box; flex: none; font-size: 10.5px; font-weight: 700; line-height: 1; height: 19px; padding: 4px 6px; margin-top: 2px; border-radius: 5px; background: var(--accent); color: #1a1408; }
-.card .wait { opacity: .55; font-weight: 500; font-size: 14px; }
-.card .tip { font-size: 11.5px; opacity: .55; margin-top: 7px; font-weight: 500; }
+.card .wait { opacity: var(--dim); font-weight: 500; font-size: 14px; }
+.card .tip { font-size: 11.5px; opacity: var(--dim); margin-top: 7px; font-weight: 500; }
+.card .opts { margin-top: 10px; }
+.card .say { font-size: 17px; line-height: 1.6; }
+.card .say .w { padding: .1em .02em; margin: 0 -.02em; border-bottom: 1px dotted var(--mk); border-radius: 0; }
 
 /* 設定・字幕の一覧 */
-.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: #18181a; display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
+.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: var(--pan); color: var(--ink); display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
 .panel.on { display: flex; animation: in .2s ease; }
 @keyframes in { from { transform: translateX(40px); } }
 .panel .ph { display: flex; align-items: center; font-size: 16px; font-weight: 800; flex: none; }
 .panel .ph span { flex: 1; }
 .panel .body { flex: 1; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(var(--b) + 14px); }
-.set { padding: 10px 0 12px; border-bottom: 1px solid rgba(255,255,255,.1); }
+.set { padding: 10px 0 12px; border-bottom: 1px solid var(--rule); }
 .set:last-child { border: 0; }
 .set h4 { all: unset; display: block; font-size: 12px; font-weight: 700; opacity: .7; margin-bottom: 7px; }
-.set .opts { display: flex; flex-wrap: wrap; gap: 7px; }
-.set .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: rgba(255,255,255,.12); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
-.set .opts button.on { background: #fff; color: #111; font-weight: 700; }
-.set p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: .62; }
+.opts { display: flex; flex-wrap: wrap; gap: 7px; }
+.opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--key); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
+.opts button.on { background: var(--onb); color: var(--ont); font-weight: 700; }
+.set p, .body > p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: var(--dim); }
 .row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
 .row div { font-size: 15px; font-weight: 600; line-height: 1.4; }
 .row div + div { font-size: 13px; font-weight: 500; opacity: .72; margin-top: 2px; }
-.row.now { background: rgba(255,192,77,.2); }
-.row:active { background: rgba(255,255,255,.14); }
+.row.now { background: var(--now); }
+.row:active { background: var(--tap); }
+.row .nr { font-size: 12.5px; opacity: var(--dim); font-feature-settings: 'palt'; }
+.pp { display: flex; gap: 10px; padding: 8px 0; }
+.pp i { flex: none; width: 11px; height: 11px; margin-top: 6px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0,0,0,.16); }
+.pp b { font-size: 16px; font-weight: 800; }
+.pp small { font-size: 12px; font-weight: 500; opacity: var(--dim); margin-left: 8px; }
+.pp p { font-size: 13.5px; opacity: .86; margin: 1px 0 0; }
 
 /* 知らせ */
 .toast { position: absolute; top: calc(var(--t) + 50px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.78); border-radius: 12px; padding: 9px 16px; font-size: 14px; font-weight: 700; line-height: 1.45; max-width: 80%; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -867,7 +1024,7 @@ svg .f { fill: currentColor; }
   .side { bottom: calc(var(--b) + 66px); }
   .extra { top: calc(var(--t) + 96px); }
   .top { flex-wrap: wrap; row-gap: 2px; }
-  .top .name { flex: 1 1 140px; }
+  .top .name { flex: 1 1 96px; }
   .top .seg { order: 9; margin: 0 auto; }
   .panel { width: 100%; top: auto; height: 62%; border-radius: 18px 18px 0 0; padding-left: 18px; padding-right: 18px; }
   @keyframes in { from { transform: translateY(40px); } }
@@ -884,7 +1041,8 @@ svg .f { fill: currentColor; }
   // ページ全体を縮めて表示するサイトでも、ボタンや字が小さくならないように、px で決めた大きさは --z 倍にする
   const SHEET = CSS.replace(/(^|[\s(:,])(-?\d*\.?\d+)px/g, (m, a, n) => a + (+n ? 'calc(' + n + 'px*var(--z,1))' : '0px'));
 
-  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1 };
+  // who=だれのセリフかを出す、easy=英語のむずかしさ(0 そのまま・1 高校・2 中学)、light=明るさ(アプリが覚えないときだけ使う)、hint=単語の案内を出した回数
+  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1, who: true, easy: 0, light: 'auto', hint: 0 };
   const SIZES = [
     [0.86, '小'],
     [1, '中'],
@@ -893,6 +1051,8 @@ svg .f { fill: currentColor; }
   ];
   const RATES = [0.5, 0.7, 0.85, 1, 1.25, 1.5];
   const SLOW = 0.7;
+  const HUES = ['#ffd27f', '#8fd8ff', '#a8eb9c', '#ffadc4', '#cdb8ff', '#f3f08a', '#7fe6d2', '#ffb48a']; // 人ごとの色
+  const same = (t) => (t || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
   /* ---------- 本体 ---------- */
 
@@ -914,6 +1074,9 @@ svg .f { fill: currentColor; }
 
     let A = []; // 上の段(学ぶ言葉)
     let B = []; // 下の段(日本語)
+    let whole = []; // やさしい言い方に替える前の、上の段
+    let W = null; // だれのセリフか { cast: [{ n, name, full, who, tags }], at: { '何枚め|何人め': { c, q } } }
+    let E = null; // やさしい言い方 { '何枚め|何人め': { j: 何枚めまで, t } }
     let link = { ab: [], ba: [] };
     let us = []; // くり返しの単位
     let info = { a: null, b: null, list: [], audio: [] };
@@ -936,7 +1099,9 @@ svg .f { fill: currentColor; }
     const name = el('div', 'name');
     const seg = el('div', 'seg');
     const bStar = button('ib', 'この文を保存', () => saveLine(), icon('star'));
-    const top = el('div', 'top', button('ib', '戻る', () => env.leave(), icon('back', 28)), name, seg, bStar, button('ib', '字幕の一覧', () => openList(), icon('list')), button('ib', '設定', () => openSet(), icon('gear')));
+    const bCast = button('ib', '登場人物', () => openCast(), icon('people'));
+    bCast.style.display = 'none';
+    const top = el('div', 'top', button('ib', '戻る', () => env.leave(), icon('back', 28)), name, seg, bCast, bStar, button('ib', '字幕の一覧', () => openList(), icon('list')), button('ib', '設定', () => openSet(), icon('gear')));
     const bPlay = button('big', '再生・一時停止', () => toggle(), icon('play', 40));
     const midb = el('div', 'mid', button('', '1つ前の文', () => step(-1), icon('prev', 30)), bPlay, button('', '次の文', () => step(1), icon('next', 30)));
     const tNow = el('span', '', '0:00');
@@ -1049,7 +1214,7 @@ svg .f { fill: currentColor; }
       }
       if (loop && now - loop.at < 900) {
         const k = us.indexOf(loop.u);
-        u = us[Math.max(0, k - 1)];
+        u = k < 0 ? loop.u : us[Math.max(0, k - 1)];
         slow = false;
         toast('1つ前の文');
       } else if (loop) {
@@ -1211,12 +1376,19 @@ svg .f { fill: currentColor; }
       if (hold && (performance.now() > hold.until || C.at(A, t).length || C.at(B, t).length)) hold = null;
       cur = hold || C.show(A, B, link, t);
       paint();
+      if (tip && cur.a.length && ad.playing()) {
+        tip = false;
+        P.hint = (P.hint || 0) + 1;
+        keep();
+        toast('字幕の単語を押すと、意味が出ます', 3200);
+      }
       if (barsOn() && drag == null) paintBar();
       else paintPlay();
       if (listRows && panel.classList.contains('on')) markList(t);
       if (++ticks % 8 === 0) paintExtra();
     }
     let ticks = 0;
+    let tip = !!env.explain && (P.hint || 0) < 3;
 
     function paint() {
       const open = P.mode !== 'a' || !A.length || opened();
@@ -1236,22 +1408,81 @@ svg .f { fill: currentColor; }
     function line(box, idx, cues, lang, tap) {
       const inn = el('span', 'in');
       if (tap) words = [];
-      idx.forEach((i, n) => {
-        if (n) inn.append('\n');
-        if (!tap) return inn.append(cues[i].t);
-        C.tokens(cues[i].t, lang).forEach((k, j) => {
+      const put = (i, t) => {
+        if (tap) words.push({ i, t });
+        inn.append(t);
+      };
+      const all = idx.flatMap((i) => cues[i].ss.map((x) => ({ i, x, two: cues[i].ss.length > 1 })));
+      all.forEach(({ i, x, two }, n) => {
+        if (n) put(i, '\n');
+        // 名前は、いつも上の段の頭に。上の段を出していないときは、下の段の頭に
+        const p = tap ? whoOf(cues[i].o, x) : P.mode === 'b' || !A.length ? whoB(i, x) : null;
+        if (p) inn.append(nameTag(p, tap ? i : (link.ba[i] || [])[0]));
+        else if (two) put(i, x.d || '- ');
+        if (tap && two && n) words.push({ i, t: '||' }); // となりの人のセリフの語とは、つなげて調べない
+        if (!tap) return inn.append(x.t);
+        for (const k of C.tokens(x.t, lang)) {
           if (!k.w) {
-            words.push({ i, j, t: k.t });
-            return inn.append(k.t);
+            put(i, k.t);
+            continue;
           }
           const s = el('span', 'w', k.t);
-          const me = { i, j, t: k.t, w: true, el: s, n: words.length };
+          const me = { i, t: k.t, w: true, el: s, n: words.length };
           words.push(me);
           onPress(s, () => pickWord(me));
           inn.append(s);
-        });
+        }
+        if (x.was) inn.append(button('was', 'もとのセリフを見る', () => openWas(i, x), '元'));
       });
       box.replaceChildren(...(idx.length ? [el('div', 'leaf', inn)] : []));
+    }
+
+    /* ----- だれのセリフか ----- */
+    const tints = new Map(); // 人の一覧に無い名前の色(出てきた順)
+    function named(name, p, q) {
+      if (!p && !tints.has(name)) tints.set(name, HUES[tints.size % HUES.length]);
+      return { name, p: p || null, q: !!q, c: p ? HUES[(p.n - 1) % HUES.length] : tints.get(name) };
+    }
+    // 名札([Dana] など)の人。人の一覧に同じ人がいれば、その日本語の呼び名にする
+    const tagged = new Map();
+    function byTag(x) {
+      if (tagged.has(x.tag)) return tagged.get(x.tag);
+      const nm = C.tagName(x.tag);
+      const k = same(nm);
+      const cast = (W && W.cast) || [];
+      // 「男」のような名前の無い札は、だれか分かっても置きかえない(作品が、わざと隠していることがある)
+      let p = x.role ? null : cast.find((y) => [y.name, y.full, ...(y.tags || [])].some((z) => same(z) === k));
+      if (!p && !x.role) {
+        const some = cast.filter((y) => (y.full || '').split(/[\s・·]+/).some((z) => same(z) === k));
+        if (some.length === 1) p = some[0];
+      }
+      const r = x.role ? { name: nm, p: null, q: false, c: '' } : named(p ? p.name : nm, p);
+      tagged.set(x.tag, r);
+      return r;
+    }
+    // 上の段の o 枚め・x の行を話している人。分からなければ null
+    function whoOf(o, x) {
+      if (!P.who || x.k < 0) return null;
+      if (x.tag) return byTag(x);
+      const m = W && W.at[o + '|' + x.k];
+      if (!m) return null;
+      if (typeof m.c === 'string') return { name: m.c, p: null, q: m.q, c: '' };
+      const p = W.cast[m.c - 1];
+      return p ? named(p.name, p, m.q) : null;
+    }
+    // 下の段の行を話している人。自分に名札が無ければ、組になっている上の段から借りる
+    function whoB(j, x) {
+      const own = whoOf(-1, x);
+      if (own || !P.who || x.k < 0) return own;
+      const up = (link.ba[j] || []).flatMap((i) => A[i].ss.filter((y) => y.k >= 0).map((y) => whoOf(A[i].o, y)));
+      if (B[j].ss.filter((y) => y.k >= 0).length === up.length) return up[x.k];
+      return up.length && up[0] && up.every((y) => y && y.name === up[0].name) ? up[0] : null;
+    }
+    function nameTag(p, i) {
+      const e = el('span', 'nm', '（' + p.name + (p.q ? '？' : '') + '）');
+      if (p.c) e.style.setProperty('--c', p.c);
+      onPress(e, () => openWho(p, i));
+      return e;
     }
 
     // 隠している日本語を見る。もうセリフが消えていたら、直前の文を英語といっしょに出し直す
@@ -1280,17 +1511,27 @@ svg .f { fill: currentColor; }
     const unitOf = (i) => us.find((x) => x.i <= i && x.j >= i) || { i, j: i, s: A[i].s, e: A[i].e };
 
     /* ----- 単語の意味 ----- */
-    let sel = null; // { i, from, to, was }
+    let sel = null; // { i, from, to, was }。人のカード・もとのセリフのカードでは from も to も -1
     let seq = 0;
-    function pickWord(w) {
+    // カードを開くあいだは止める。was=閉じたら続きを流すか
+    function stop() {
       buzz();
+      const was = sel ? sel.was : back || ad.playing();
+      back = false;
       closePanel();
-      const was = sel ? sel.was : ad.playing();
       if (!sel) ad.pause();
+      return was;
+    }
+    function pickWord(w) {
+      const was = stop();
+      if (!P.hint || P.hint < 9) {
+        P.hint = 9; // もう使い方を知っている
+        keep();
+      }
       let from = w.n;
       let to = w.n;
       // すぐ隣の語を続けて押したら、つなげて1つの言い回しとして調べる(give → up)
-      if (sel && sel.i === w.i && (w.n < sel.from || w.n > sel.to)) {
+      if (sel && sel.i === w.i && sel.from >= 0 && (w.n < sel.from || w.n > sel.to)) {
         const gap = w.n > sel.to ? words.slice(sel.to + 1, w.n) : words.slice(w.n + 1, sel.from);
         if (!gap.some((x) => x.w) && gap.map((x) => x.t).join('').trim().length < 2) {
           from = Math.min(sel.from, w.n);
@@ -1306,12 +1547,13 @@ svg .f { fill: currentColor; }
       words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= sel.from && x.n <= sel.to));
       placeCard();
     }
-    async function openWord(text) {
+    // was=もとのセリフのカードで押したときの、もとのセリフ
+    async function openWord(text, was) {
       const my = ++seq;
       const lang = base(info.a && info.a.lang);
       const u = unitOf(sel.i);
       const ja = jaOf(u);
-      const item = { word: text, lang, line: textOf(u), ja, mean: '', note: '', t: u.s, ...ad.title() };
+      const item = { word: text, lang, line: was || textOf(u), ja, mean: '', note: '', t: u.s, ...ad.title() };
       const h = el('h3', '', text);
       let job = null; // ☆ を押した保存
       const star = button('ib', '保存', () => (job = toggleSave(item, star)), icon('star'));
@@ -1352,6 +1594,40 @@ svg .f { fill: currentColor; }
       }
       placeCard();
     }
+    // カードを、見出しと中身で開く
+    function openCard(title, small, ...kids) {
+      seq++;
+      card.replaceChildren(el('div', 'hd', el('h3', '', title, small ? el('small', '', small) : null), button('ib', '閉じる', () => closeWord(true), icon('close'))), ...kids.filter(Boolean));
+      mark();
+      card.classList.add('on');
+      bars(false);
+    }
+    // 名前を押した: どんな人か
+    function openWho(p, i) {
+      sel = { was: stop(), i: i === undefined ? -1 : i, from: -1, to: -1 };
+      const x = p.p;
+      openCard(
+        p.name,
+        x && x.full !== p.name ? x.full : '',
+        x && x.who ? el('p', '', x.who) : null,
+        el('p', 'tip', x ? 'AI が台本から読み取りました。まちがうこともあります。' + (p.q ? '「？」は、とくに自信が無い所です。' : '') : '字幕に書いてある名前です。'),
+        W && W.cast.length ? el('div', 'opts', button('', '登場人物を見る', () => openCast(), '登場人物')) : null,
+      );
+    }
+    // 「元」を押した: やさしくする前のセリフ。ここの単語も押せる
+    function openWas(i, x) {
+      sel = { was: stop(), i, from: -1, to: -1 };
+      const say = el('p', 'say');
+      for (const k of C.tokens(x.was, info.a && info.a.lang)) {
+        if (!k.w) say.append(k.t);
+        else {
+          const w = el('span', 'w', k.t);
+          onPress(w, () => (buzz(), openWord(k.t, x.was)));
+          say.append(w);
+        }
+      }
+      openCard('もとのセリフ', '', say, el('p', 'tip', '単語を押すと、意味が出ます。'));
+    }
     function placeCard() {
       const r = subs.getBoundingClientRect();
       const y = la.getBoundingClientRect();
@@ -1371,10 +1647,14 @@ svg .f { fill: currentColor; }
       card.classList.remove('on');
       words.forEach((x) => x.el && x.el.classList.remove('sel'));
       shown = '';
-      if (late) api.patch(late);
+      const l = late;
+      late = {};
+      if (l.easy !== undefined) api.setEasy(l.easy);
+      if (l.b) api.patch(l.b);
+      if (l.who !== undefined) api.setWho(l.who);
       if (resume && was) ad.play();
     }
-    let late = null;
+    let late = {}; // カードを開いているあいだに届いた物。閉じてから入れ替える
     function speak(text, lang) {
       try {
         speechSynthesis.cancel();
@@ -1408,7 +1688,8 @@ svg .f { fill: currentColor; }
       let i = cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
       if (i < 0 || !A[i]) return toast('保存する文がありません');
       const u = unitOf(i);
-      const item = { word: '', lang: base(info.a && info.a.lang), line: textOf(u), ja: jaOf(u), t: u.s, ...ad.title() };
+      const was = A.slice(u.i, u.j + 1).flatMap((c) => c.ss.map((x) => x.was)).filter(Boolean).join(' ');
+      const item = { word: '', lang: base(info.a && info.a.lang), line: textOf(u), ja: jaOf(u), t: u.s, ...(was ? { note: 'もとのセリフ: ' + was } : {}), ...ad.title() };
       await toggleSave(item, bStar);
       setTimeout(() => bStar.classList.remove('lit'), 1500);
       bars(true, !ad.playing());
@@ -1417,7 +1698,9 @@ svg .f { fill: currentColor; }
     /* ----- 設定と一覧 ----- */
     let listRows = null;
     let roam = false; // 本人が一覧を動かしたら、追いかけるのをやめる
+    let back = false; // 閉じたら続きを流す(カードから開いたとき)
     function openPanel(title, body) {
+      back = back || !!(sel && sel.was);
       closeWord(false);
       panel.replaceChildren(el('div', 'ph', el('span', '', title), button('ib', '閉じる', closePanel, icon('close'))), body);
       panel.classList.add('on');
@@ -1428,6 +1711,10 @@ svg .f { fill: currentColor; }
       panel.classList.remove('on');
       wrap.classList.remove('pan');
       listRows = null;
+      if (back) {
+        back = false;
+        ad.play();
+      }
     }
     function choices(title, opts, now, pick, tip) {
       const box = el('div', 'opts');
@@ -1462,6 +1749,23 @@ svg .f { fill: currentColor; }
       body.append(choices('字の大きさ', SIZES, P.size, (v) => set('size', v)));
       body.append(choices('字の見た目', [['edge', '白い字に黒いふち'], ['box', '黒い地に白い字']], P.look, (v) => set('look', v)));
       body.append(choices('字の高さ', [[0, 'いちばん下'], [22, '少し上'], [48, 'もっと上']], P.lift, (v) => set('lift', v)));
+      if (A.length || B.length) {
+        const more = env.whoNow ? env.whoNow() : '';
+        body.append(choices('だれのセリフか', [[true, '出す'], [false, '出さない']], P.who, (v) => {
+          set('who', v);
+          env.again && env.again();
+        }, 'セリフの左に（名前）を出します。名前を押すと、どんな人かが出ます。' + more));
+      }
+      if (env.easy && base(info.a && info.a.lang) === 'en') {
+        body.append(choices('英語のむずかしさ', [[0, 'そのまま'], [1, '高校くらい'], [2, '中学くらい']], P.easy, (v) => {
+          set('easy', v);
+          env.easy();
+        }, 'むずかしいセリフだけを、AI がやさしい言い方に変えます。聞こえる言葉とはちがってきます。「元」を押すと、もとのセリフが出ます。'));
+      }
+      body.append(choices('明るさ', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], lightNow(), (v) => {
+        if (env.look && env.look()) env.setLook(v);
+        set('light', v);
+      }, '設定・一覧・意味のカードの色です。「自動」は端末の設定に合わせます。'));
       if (ls.length) {
         body.append(tracks('上の段(学ぶ言葉)', [], at(info.a), (v) => env.pick('a', info.list[v])));
         const auto = info.list.some((x) => base(x.lang) === 'ja') ? [] : [[-2, '日本語(自動の訳)']];
@@ -1492,25 +1796,67 @@ svg .f { fill: currentColor; }
       }, '画質の変更など、サイト側の操作をしたいときに。上の「字幕の画面に戻る」で戻ります。'));
       openPanel('設定', body);
     }
-    function openList() {
+    // いままでに話した人の一覧。まだ話していない人は、先の話が分かってしまうので出さない
+    function openCast() {
+      const t = ad.time() + 0.5;
+      const near = new Set();
+      const past = new Set();
+      for (const c of A) {
+        if (c.s > t) break;
+        for (const x of c.ss) {
+          const p = whoOf(c.o, x);
+          if (p && p.p) (past.add(p.p), c.s > t - 150 && near.add(p.p));
+        }
+      }
+      const body = el('div', 'body');
+      const group = (title, xs) => {
+        if (!xs.length) return;
+        body.append(el('div', 'set', el('h4', '', title), ...xs.sort((a, b) => a.n - b.n).map((p) => {
+          const dot = el('i');
+          dot.style.setProperty('--c', HUES[(p.n - 1) % HUES.length]);
+          return el('div', 'pp', dot, el('div', '', el('b', '', p.name), p.full && p.full !== p.name ? el('small', '', p.full) : null, p.who ? el('p', '', p.who) : null));
+        })));
+      };
+      group('いまの場面', [...near]);
+      group('ここまでに出た人', [...past].filter((p) => !near.has(p)));
+      body.append(el('p', '', (past.size ? '' : 'まだ、だれのセリフも分かっていません。') + 'AI が台本から作った一覧なので、まちがうこともあります。先の話が分からないように、まだ話していない人は出しません。'));
+      openPanel('登場人物', body);
+    }
+    // 一覧の1行ぶん。2人の枚は、名前か線で区切る
+    function lineOf(u) {
+      let last = '';
+      return A.slice(u.i, u.j + 1).flatMap((c) => c.ss.flatMap((x) => {
+        const p = whoOf(c.o, x);
+        const nm = p && (c.ss.length > 1 || p.name !== last) ? el('span', 'nr', '（' + p.name + (p.q ? '？' : '') + '）') : c.ss.length > 1 ? '- ' : null;
+        last = p ? p.name : '';
+        return [nm, x.t.replace(/\n/g, ' ') + ' '];
+      })).filter(Boolean);
+    }
+    function openList(stay) {
+      const y = stay ? panel.querySelector('.body').scrollTop : 0;
       const body = el('div', 'body');
       if (!us.length) body.append(el('p', '', '字幕がまだありません'));
-      roam = false;
+      if (!stay) roam = false;
       for (const n of ['touchmove', 'wheel']) body.addEventListener(n, () => (roam = true), { passive: true });
-      listRows = us.map((u) => {
+      const rows = us.map((u) => {
         const ja = P.mode !== 'a' && jaOf(u);
+        const say = el('div');
         const b = button('row', '', () => {
           roam = false;
           endLoop();
           ad.seek(Math.max(0, u.s - 0.1));
           ad.play();
           shown = '';
-        }, el('div', '', textOf(u)), ja ? el('div', '', ja) : null);
+        }, say, ja ? el('div', '', ja) : null);
         b.removeAttribute('aria-label');
+        b.fill = () => say.replaceChildren(...lineOf(u)); // 名前は、あとから届くことがある
+        b.fill();
         body.append(b);
         return b;
       });
       openPanel('字幕の一覧', body);
+      listRows = rows;
+      if (stay) body.scrollTop = y;
       markList(ad.time(), true);
     }
     let marked = -1;
@@ -1547,6 +1893,7 @@ svg .f { fill: currentColor; }
       if (!v && !force && restBy !== 'hand' && ad.ad && ad.ad()) return;
       if (v) {
         closeWord(false);
+        back = false;
         closePanel();
         endLoop();
       }
@@ -1560,7 +1907,10 @@ svg .f { fill: currentColor; }
     }
 
     /* ----- 見た目をそろえる ----- */
+    const sun = matchMedia('(prefers-color-scheme: light)');
+    const lightNow = () => (env.look && env.look()) || P.light || 'auto';
     function look() {
+      wrap.classList.toggle('day', lightNow() === 'light' || (lightNow() === 'auto' && sun.matches));
       host.style.setProperty('--k', P.size);
       host.style.setProperty('--lift', P.lift + 'px');
       wrap.classList.toggle('edge', P.look !== 'box');
@@ -1591,19 +1941,41 @@ svg .f { fill: currentColor; }
     }
     const keep = () => env.savePrefs({ ...P });
 
+    // 見せる形に直す。o=もとの字幕の何枚めか、ss=話し手ごとに分けた行(C.says)
     function clean(tr) {
       if (!tr) return [];
       const out = [];
-      for (const c of tr.cues) {
-        if (P.sfx && c.sfx) continue;
-        let t = c.t;
-        // 自動の訳は本文の( )を残し、[音楽] のような音の説明だけを外す
-        if (P.sfx) t = tr.sfx === false ? t.replace(/[[［][^\]］]*[\]］]\s*/g, '').trim() : C.noSfx(t, tr.lang);
-        if (!t) continue;
-        out.push({ ...c, t: C.flow(t, tr.lang) });
+      const made = tr.sfx === false; // 自動の訳。本文の( )を残し、[音楽] のような音の説明だけを外す
+      tr.cues.forEach((c, o) => {
+        if (P.sfx && c.sfx) return;
+        const t = made && P.sfx ? c.t.replace(/[[［][^\]］]*[\]］]\s*/g, '').trim() : c.t;
+        const ss = C.says(t, tr.lang, made || !P.sfx, P.who && !made && !tr.auto && !c.sfx);
+        if (ss.length) out.push({ ...c, t: C.joined(ss), o, ss });
+      });
+      return out;
+    }
+    // むずかしいセリフを、やさしい言い方に差し替える。何枚かにまたがる1文は、1枚にまとめて続けて出す
+    function eased(xs) {
+      if (!E) return xs;
+      const out = [];
+      for (let n = 0; n < xs.length; n++) {
+        const c = xs[n];
+        const e = c.ss.filter((x) => x.k >= 0).length === 1 && E[c.o + '|0'];
+        if (e && e.j > c.o) {
+          let m = n;
+          while (xs[m + 1] && xs[m + 1].o <= e.j) m++;
+          const x = c.ss.find((y) => y.k === 0);
+          const was = xs.slice(n, m + 1).flatMap((y) => y.ss.filter((z) => z.k >= 0).map((z) => z.t)).join(' ');
+          out.push({ ...c, e: xs[m].e, t: e.t, ss: [{ ...x, t: e.t, was }] });
+          n = m;
+          continue;
+        }
+        const ss = c.ss.map((x) => (x.k >= 0 && E[c.o + '|' + x.k] ? { ...x, t: E[c.o + '|' + x.k].t, was: x.t } : x));
+        out.push(ss.some((x) => x.was) ? { ...c, ss, t: C.joined(ss) } : c);
       }
       return out;
     }
+    const units = () => (A.length ? C.units(A, info.a.lang) : []);
 
     let titled = '';
     const api = {
@@ -1611,15 +1983,17 @@ svg .f { fill: currentColor; }
       prefs: P,
       // 字幕を入れる。a=上の段、b=下の段。どちらも { id, lang, label, cues } か null
       setSubs(a, b, more) {
-        late = null;
+        late = {};
         closeWord(true);
         endLoop();
         info = { ...info, a, b, ...(more || {}) };
-        A = clean(a);
+        E = W = null; // 名前とやさしい言い方は、このあとで入れ直してもらう
+        tagged.clear();
+        bCast.style.display = 'none';
+        whole = A = clean(a);
         B = clean(b);
         link = C.pair(A, B);
-        us = C.units(A.length ? A : B, (A.length ? a : b || {}).lang);
-        if (!A.length) us = [];
+        us = units();
         peeked = -1;
         hold = null;
         cur = { a: [], b: [] };
@@ -1628,8 +2002,7 @@ svg .f { fill: currentColor; }
       },
       // 下の段だけ差し替える(訳があとから届くとき)。見ている単語やくり返しはそのまま
       patch(b) {
-        if (sel) return void (late = b);
-        late = null;
+        if (sel) return void (late.b = b);
         info = { ...info, b };
         const had = B.length;
         seen = []; // 番号が変わるので忘れる
@@ -1639,6 +2012,33 @@ svg .f { fill: currentColor; }
         shown = '';
         if (!had !== !B.length) look();
         tick();
+      },
+      // だれのセリフか(上の W の形)。名前は、分かった所から出る
+      setWho(w) {
+        if (sel) return void (late.who = w);
+        W = w;
+        tagged.clear();
+        bCast.style.display = w && w.cast.length && P.who ? '' : 'none';
+        shown = '';
+        if (listRows) listRows.forEach((r) => r.fill());
+        if (on) tick();
+      },
+      // やさしい言い方(上の E の形)。見ている所・くり返している文は、そのまま
+      setEasy(e) {
+        if (sel) return void (late.easy = e);
+        const s = peeked >= 0 && A[peeked] ? A[peeked].s : -1;
+        const l = loop && loop.u;
+        const find = (xs, t) => xs.findIndex((x) => x.s <= t + 0.01 && x.e > t);
+        E = e;
+        A = eased(whole);
+        link = C.pair(A, B);
+        us = units();
+        if (s >= 0) peeked = find(A, s);
+        if (l) loop.u = us[find(us, l.s)] || l;
+        hold = null;
+        shown = '';
+        if (listRows) openList(true);
+        if (on) tick();
       },
       // 画面の切り欠き(l r t b、ポイント)と、ページの縮み(z)に合わせる
       fit(g) {
@@ -1666,6 +2066,7 @@ svg .f { fill: currentColor; }
         api.setTitle();
         paintRate();
         if (P.rate !== 1) ad.rate(P.rate);
+        sun.addEventListener('change', look);
         look();
         bars(true);
         clearInterval(timer);
@@ -1676,9 +2077,11 @@ svg .f { fill: currentColor; }
         if (!on) return;
         closeWord(false);
         endLoop();
+        back = false;
         closePanel();
         on = false;
         host.classList.remove('on');
+        sun.removeEventListener('change', look);
         clearInterval(timer);
       },
       destroy() {
@@ -2186,7 +2589,13 @@ svg .f { fill: currentColor; }
     }
     caps([]);
 
+    const rays = []; // 公式の出演者の一覧(届いた順)
     L.hear((m) => {
+      if (m.k === 'xray') {
+        rays.push(m);
+        if (rays.length > 4) rays.shift();
+        return;
+      }
       if (m.k !== 'subs' || !Array.isArray(m.list)) return;
       if (m.len && m.len < 300000) return; // 予告編
       caps(m.list);
@@ -2453,6 +2862,24 @@ svg .f { fill: currentColor; }
       },
       // 生中継(長さが決まっておらず、字幕の一覧も無い)は、ふつうに見てもらう
       auto: () => (now ? !!now.r || now.v.duration !== Infinity : null),
+      // 公式の出演者の一覧(届いていれば)。list=「俳優: 役名」、at(秒)=そのとき画面にいる人の役名
+      people() {
+        const id = now && now.r && now.r.id;
+        const x = rays.find((m) => id && m.q.includes(id)) || (rays.length === 1 && res.size < 2 ? rays[0] : null);
+        if (!x || !Object.keys(x.who).length) return null;
+        const role = (i) => (x.who[i] ? x.who[i][1] || x.who[i][0] : '');
+        return {
+          list: Object.values(x.who).map(([a, r]) => a + (r ? ': ' + r : '')).slice(0, 80),
+          at(t) {
+            let p = null;
+            for (const o of x.on) {
+              if (o[0] > t * 1000) break;
+              p = o;
+            }
+            return p ? [...new Set(p[1].map(role))].filter(Boolean).join(', ') : '';
+          },
+        };
+      },
       // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
       orig() {
         const xs = audioNow();
@@ -2521,7 +2948,7 @@ svg .f { fill: currentColor; }
       diag() {
         const v = now && now.v;
         const r = now && now.r;
-        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
+        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 出演者: rays.map((x) => Object.keys(x.who).length + '人・' + x.on.length + '回・' + x.size + '字').join(' ') || 'なし', 理由: r && r.bad };
       },
     };
   };
@@ -2669,6 +3096,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   let prefs = null;
   let picks = { t: {}, o: {} }; // t=作品ごと、o=もとの言葉ごとに、本人が選んだ字幕
   let has = new Set();
+  let look = ''; // アプリ全体の明るさ。受け取れない古いアプリでは空のまま
   const workKey = (c) => KEY + ':' + ((KEY !== 'youtube' && S.title().title) || c.id);
   const mine = (c) => ({ ...(picks.o[base(S.orig())] || {}), ...(picks.t[workKey(c)] || {}) });
   function remember(c, more) {
@@ -2744,7 +3172,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       tell('keep', { name: 'prefs', value: p });
     },
     dict: (word, lang) => (has.has('dict') ? native('dict', { word, lang, forms: C.lemmas(word) }) : null),
-    explain: (x) => native('cloud', { action: 'explain', ...x }).catch((e) => Promise.reject(plain(e))),
+    explain: (x) =>
+      native('cloud', { action: 'explain', ...x }).catch((e) => {
+        note('意味を出せない', { text: String((e && e.message) || e).slice(0, 200) });
+        return Promise.reject(plain(e));
+      }),
     save: (x) => native('cloud', { action: 'save', ...x }).catch((e) => Promise.reject(plain(e))),
     unsave: (id) => native('cloud', { action: 'unsave', id }).catch((e) => Promise.reject(plain(e))),
     native: (n, b) => tell(n, b),
@@ -2770,6 +3202,13 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     },
     rest: () => hide(c),
     again: () => show(c, true),
+    whoNow: () => whoNow(c),
+    easy: () => needEasy(c),
+    look: () => look,
+    setLook(v) {
+      look = v;
+      tell('look', { style: v });
+    },
   });
   // アプリや裏側から返った失敗の文を、そのまま読める形に
   function plain(e) {
@@ -2791,6 +3230,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     c.shown = key;
     const list = (S.tracks() || []).map((t) => t);
     c.ui.setSubs(ok ? c.a : null, ok ? c.b : null, { list, audio: S.audio() });
+    paintWho(c);
+    paintEasy(c);
     hide(c);
   }
 
@@ -2945,6 +3386,229 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     }
   }
 
+  /* ---------- だれのセリフか ---------- */
+
+  // 台本を裏側の AI に読んでもらい、話している人を当てる。1) 全体から人の一覧を作る 2) いま見ている所から順に、1行ずつ人を付ける。
+  // 答えは裏側が控えるので、同じ作品は次からすぐ出る。うまくいかなくても、字幕そのものには何も起きない
+  const one = (s) => s.replace(/\s*\n\s*/g, ' ');
+  const place = (c) => (vid ? vid.currentTime + k.off + c.shift : 0);
+  const sum = (s, n) => {
+    let a = 0xdeadbeef ^ n;
+    let b = 0x41c6ce57 ^ n;
+    for (let i = 0; i < s.length; i++) {
+      const x = s.charCodeAt(i);
+      a = Math.imul(a ^ x, 2654435761);
+      b = Math.imul(b ^ x, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  };
+  function needWho(c) {
+    const a = c.a;
+    if (!c.who || c.who.of !== a) {
+      const ts = C.turns(a.cues, a.lang);
+      c.who = { of: a, ts, born: now(), id: '', rows: [], cuts: [], seen: '', cast: null, at: {}, got: [], busy: new Set(), wait: 0, until: 0, fail: 0, off: ts.length < 40 ? 'few' : '', why: '' };
+    }
+    const G = c.who;
+    if (G.off || G.id) return;
+    // 日本語の字幕と作品名は、当てる手がかりになる。そろうのを少しだけ待つ
+    const old = now() - G.born;
+    if ((!c.b && !c.noJa && old < 12000) || (!S.title().title && old < 20000)) return;
+    script(c, G);
+  }
+  // 渡す台本を作る。1行は「番号 [名札] セリフ | 日本語」
+  function script(c, G) {
+    const ts = G.ts;
+    const ja = ts.map(() => '');
+    if (c.b && c.b.id !== 'yaku' && base(c.b.lang) === 'ja') {
+      const bs = C.turns(c.b.cues, 'ja');
+      const say = (n) => (bs[n].tag ? '（' + bs[n].tag + '）' : '') + bs[n].t;
+      const sheets = (xs) => {
+        const m = new Map();
+        xs.forEach((x, n) => (m.has(x.o) ? m.get(x.o).n.push(n) : m.set(x.o, { s: x.s, e: x.e, n: [n] })));
+        return [...m.values()];
+      };
+      const [ga, gb] = [sheets(ts), sheets(bs)];
+      const used = new Set(); // 1つの訳が何枚かにまたがるときは、はじめの1枚にだけ添える
+      C.pair(ga, gb).ab.forEach((js, i) => {
+        const ns = js.filter((j) => !used.has(j)).flatMap((j) => (used.add(j), gb[j].n));
+        const mine = ga[i].n;
+        if (ns.length === mine.length) mine.forEach((n, x) => (ja[n] = say(ns[x])));
+        else if (ns.length) ja[mine[0]] = ns.map(say).join(' ');
+      });
+    }
+    const X = S.people && S.people(); // 公式の出演者の一覧があれば、それも添える
+    G.seen = X ? X.list.join('\n') : '';
+    let end = 0;
+    let on = '';
+    G.rows = ts.map((x, n) => {
+      let head = '';
+      if (n && x.s - end > 4) head += '--- ' + Math.round(x.s - end) + '秒あく ---\n';
+      end = Math.max(end, x.e);
+      const p = X ? X.at(x.s + 0.3) : '';
+      if (p !== on && (on = p)) head += '--- 画面: ' + p + ' ---\n';
+      return head + n + ' ' + (x.tag ? '[' + x.tag + '] ' : '') + one(x.t) + (ja[n] ? ' | ' + one(ja[n]) : '');
+    });
+    // はじめは短く区切って、早く出す
+    G.cuts = [0];
+    for (const n of [60, 140]) if (ts.length - G.cuts[G.cuts.length - 1] > n + 40) G.cuts.push(G.cuts[G.cuts.length - 1] + n);
+    while (ts.length - G.cuts[G.cuts.length - 1] > 260) G.cuts.push(G.cuts[G.cuts.length - 1] + 250);
+    G.cuts.push(ts.length);
+    const all = ts.map((x) => x.tag + ':' + x.t).join('\n');
+    G.id = KEY + '-' + sum(all, 1) + sum(all, 2);
+  }
+  // いま見ている所と、その少し先(答えに1分ほどかかる)を頼んでおく
+  function moreWho(c) {
+    if (KEY === 'youtube' || c.a.auto || (prefs && prefs.who === false)) return;
+    needWho(c);
+    const G = c.who;
+    if (!G.id || G.off || now() < G.wait) return;
+    if (!G.cast) return void askWho(c, G, -1);
+    const t = place(c);
+    const n = G.ts.findIndex((x) => x.e > t - 1);
+    if (n < 0) return;
+    const i = G.cuts.findIndex((x) => x > n) - 1;
+    for (let j = i; j < G.cuts.length - 1 && (j === i || G.ts[G.cuts[j]].s < t + 300); j++) if (!G.got[j]) askWho(c, G, j);
+  }
+  async function askWho(c, G, i) {
+    if (G.busy.has(i) || G.busy.size > 1) return;
+    G.busy.add(i);
+    const [from, upto] = i < 0 ? [0, G.ts.length] : [G.cuts[i], G.cuts[i + 1]];
+    try {
+      const rows = (a, z) => G.rows.slice(Math.max(0, a), z).join('\n');
+      const q = { action: 'yaku', to: 'who', wait: 90, id: G.id, lang: base(G.of.lang), title: S.title().title || '', part: S.title().part || '' };
+      if (i < 0) Object.assign(q, { step: 'cast', n: G.ts.length, text: rows(0), seen: G.seen });
+      else {
+        // 直前の流れには、もう分かっている名前を付けておく
+        const past = G.ts.slice(Math.max(0, from - 20), from).map((x) => {
+          const m = G.at[x.o + '|' + x.k];
+          const p = m && (typeof m.c === 'string' ? m.c : (G.cast[m.c - 1] || {}).name);
+          return (p ? '（' + p + (m.q ? '？' : '') + '）' : '') + one(x.t);
+        });
+        Object.assign(q, { step: 'lines', from, upto, text: rows(from, upto), before: past.join('\n'), after: rows(upto, upto + 8) });
+      }
+      let r = null;
+      for (let n = 0; n < 8; n++) {
+        r = await native('cloud', q);
+        if (c !== cur || c.who !== G || c.a !== G.of) return;
+        if (!r || !r.wait) break; // まだ考えているときは、すぐ聞き直す
+        await K.sleep(1000);
+      }
+      if (r && r.later) {
+        G.until = Date.now() + r.later * 1000;
+        G.wait = now() + Math.min(r.later + 5, 1800) * 1000;
+        return;
+      }
+      if (r && r.need) {
+        G.cast = null;
+        G.at = {};
+        G.got = [];
+        return;
+      }
+      const xs = r && (i < 0 ? r.cast : r.n);
+      if (!Array.isArray(xs) || !xs.length) throw new Error((r && r.error) || '答えが空でした');
+      if (i < 0) G.cast = xs.map((x, n) => ({ n: n + 1, name: String(x.name || '？'), full: String(x.full || ''), who: String(x.who || ''), tags: Array.isArray(x.tags) ? x.tags.map(String) : [] }));
+      else {
+        xs.forEach((w, n) => {
+          const x = G.ts[from + n];
+          if (x && w && n < upto - from) G.at[x.o + '|' + x.k] = { c: w, q: !!r.sure && r.sure[n] === '0' };
+        });
+        G.got[i] = true;
+      }
+      G.fail = 0;
+      G.until = 0;
+      G.why = '';
+      paintWho(c);
+    } catch (e) {
+      G.why = String((e && e.message) || e).slice(0, 200);
+      G.fail++;
+      G.wait = now() + Math.min(300000, 15000 * G.fail);
+      if (G.fail > 5) {
+        G.off = 'bad';
+        note('名前が出ない', { text: G.why });
+      }
+    } finally {
+      G.busy.delete(i);
+    }
+  }
+  function paintWho(c) {
+    const G = c.who;
+    if (c === cur && c.ui && G && G.cast && G.of === c.a && k.ok !== false) c.ui.setWho({ cast: G.cast, at: G.at });
+  }
+  // 設定に添える、いまの様子
+  function whoNow(c) {
+    const G = c.who;
+    if (KEY === 'youtube' || (c.a && c.a.auto)) return 'YouTube では、字幕に名前が書いてあるときだけ出ます。';
+    if (prefs && prefs.who === false) return 'AI(Gemini)が台本を読んで当てます。';
+    if (!G || !G.id) return G && G.off ? 'セリフの少ない作品では、AI は使いません。' : '';
+    if (G.off) return 'いまは AI が名前を当てられません。作品を開き直すと、もう一度ためします。';
+    if (G.until > Date.now() + 1200000) return 'AI(Gemini)の今日の分を使い切りました。' + new Date(G.until).getHours() + '時すぎから出ます。';
+    if (G.until || G.fail) return 'AI(Gemini)が混み合っています。このまま見ていると、つながりしだい出ます。';
+    if (!G.cast) return 'いま AI(Gemini)が台本を読んでいます。はじめての作品は1〜2分かかります。';
+    return 'AI(Gemini)が台本を読んで当てているので、まちがうこともあります。';
+  }
+
+  /* ---------- 英語をやさしく ---------- */
+
+  const EASY = 40; // 1回に頼む文の数。いつも同じ所で区切るので、2回めからは裏側の控えが使える
+  function needEasy(c) {
+    const a = c.a;
+    const lv = (prefs && prefs.easy) || 0;
+    const was = c.easy;
+    if (was ? was.of === a && was.lv === lv : !lv) return;
+    c.easy = lv ? { of: a, lv, us: a && base(a.lang) === 'en' ? C.sentences(a.cues, a.lang) : [], at: {}, got: [], busy: false, wait: 0, fail: 0 } : null;
+    if (was && was.got.length && c.ui) c.ui.setEasy(null);
+    if (lv) moreEasy(c);
+  }
+  async function moreEasy(c) {
+    needEasy(c);
+    const Z = c.easy;
+    if (!Z || Z.busy || Z.of !== c.a || now() < Z.wait) return;
+    const t = place(c);
+    const n = Z.us.findIndex((u) => u.e > t - 1);
+    if (n < 0) return;
+    let i = Math.floor(n / EASY);
+    if (Z.got[i]) {
+      i++;
+      if (Z.got[i] || !Z.us[i * EASY] || Z.us[i * EASY].s > t + 150) return;
+    }
+    const xs = Z.us.slice(i * EASY, (i + 1) * EASY);
+    Z.busy = true;
+    try {
+      const r = await native('cloud', { action: 'yaku', to: 'easy', wait: 60, level: Z.lv, lang: 'en', title: S.title().title || '', before: Z.us.slice(Math.max(0, i * EASY - 4), i * EASY).map((u) => one(u.t)), lines: xs.map((u) => one(u.t)) });
+      if (!r || !Array.isArray(r.items)) throw new Error((r && r.error) || '答えが空でした');
+      for (const x of r.items) if (xs[x.i] && x.t) Z.at[xs[x.i].i + '|' + xs[x.i].k] = { j: xs[x.i].j, t: String(x.t) };
+      Z.got[i] = true;
+      Z.fail = 0;
+      if (r.items.length) paintEasy(c);
+    } catch (e) {
+      Z.fail++;
+      Z.wait = now() + Math.min(120000, 8000 * Z.fail);
+      if (Z.fail === 2 && c === cur && c.easy === Z && c.ui) c.ui.toast('やさしい英語を、いまは出せません。' + plain(e).message, 3000);
+      if (Z.fail === 5) note('やさしい英語が出ない', { text: String((e && e.message) || e).slice(0, 200) });
+    } finally {
+      Z.busy = false;
+    }
+  }
+  function paintEasy(c) {
+    const Z = c.easy;
+    if (c === cur && c.ui && Z && Z.got.length && Z.of === c.a && k.ok !== false) c.ui.setEasy({ ...Z.at });
+  }
+
+  // 名前とやさしい英語は、おまけの仕事。ここで何か起きても、字幕と「続きから」には響かせない
+  function extras(c) {
+    for (const f of [moreWho, moreEasy]) {
+      if (c.quit && c.quit.has(f)) continue;
+      try {
+        Promise.resolve(f(c)).catch(() => {});
+      } catch (e) {
+        (c.quit = c.quit || new Set()).add(f);
+        note('台本の失敗', { code: f.name, text: String((e && e.stack) || e).slice(0, 500) });
+      }
+    }
+  }
+
   /* ---------- 開け閉め ---------- */
 
   // 字幕の画面を開いた・閉じたの知らせ。アプリは、開いているあいだ横向きにして帯をしまう。
@@ -3089,6 +3753,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       }
       if (beats % 8 === 0) c.ui.setTitle();
       if (c.yaku) moreJa(c);
+      if (c.a) extras(c);
       if (!vid.paused) save(c, false);
     } catch (e) {
       L.why = '見張り: ' + ((e && e.stack) || e);
@@ -3140,6 +3805,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       動画: v ? { 元: (v.currentSrc || (v.srcObject ? 'srcObject' : '')).slice(0, 12), 長さ: Math.round(v.duration || 0), 大きさ: v.videoWidth + '×' + v.videoHeight, 状態: v.readyState + (v.paused ? ' 停止' : ' 再生') + (v.error ? ' エラー' + v.error.code : '') } : 'なし',
       上の段: t(c && c.a),
       下の段: t(c && c.b),
+      名前: c && c.who ? { セリフ: c.who.ts.length, 人: c.who.cast ? c.who.cast.length : 0, 付いた数: Object.keys(c.who.at).length, 様子: c.who.off || c.who.why || 'よい' } : 'なし',
+      やさしい英語: c && c.easy ? c.easy.lv + '・' + Object.keys(c.easy.at).length + '文' : 'なし',
       つなぎ役: S.diag(),
       部品: await L.later('probe', 5000).catch((e) => String(e.message)),
       最後の失敗: L.why || 'なし',
@@ -3194,6 +3861,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       prefs = s.prefs || null;
       if (s.picks && s.picks.t) picks = { t: s.picks.t || {}, o: s.picks.o || {} };
       has = new Set(s.has || []);
+      look = (has.has('look') && s.look) || '';
       if (s.frame) geo = s.frame;
       const go = () => {
         if (!document.documentElement) return setTimeout(go, 20);
