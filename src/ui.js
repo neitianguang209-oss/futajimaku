@@ -51,14 +51,22 @@
   }
   // 字を取り替える(同じ字なら何もしない)
   const put = (e, s) => e.textContent !== s && e.replaceChildren(el('span', 'leaf', s));
+  // 押されたら f。ほかの指が画面に乗ったままだと click が来ないので、そのときは指を離した知らせで動かす
+  function onPress(b, f) {
+    b.addEventListener('click', (e) => (e.stopPropagation(), f(e)));
+    b.addEventListener('touchend', (e) => {
+      const p = e.changedTouches[0];
+      const r = b.getBoundingClientRect();
+      if (![...e.touches].some((x) => x.target.className === 'touch') || p.clientX < r.left || p.clientX > r.right || p.clientY < r.top || p.clientY > r.bottom) return;
+      e.preventDefault();
+      f(e);
+    });
+  }
   function button(cls, label, on, ...kids) {
     const b = el('button', cls, ...kids);
     b.type = 'button';
     b.setAttribute('aria-label', label);
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      on(e, b);
-    });
+    onPress(b, (e) => on(e, b));
     return b;
   }
 
@@ -320,7 +328,7 @@ svg .f { fill: currentColor; }
     function bars(show, keep) {
       wrap.classList.toggle('bars', show);
       clearTimeout(barT);
-      if (show && !keep) barT = setTimeout(() => ad.playing() && !panel.classList.contains('on') && bars(false), 3200);
+      if (show && !keep) barT = setTimeout(() => ad.playing() && bars(false), 3200);
       if (show) paintBar();
     }
     const barsOn = () => wrap.classList.contains('bars');
@@ -385,7 +393,7 @@ svg .f { fill: currentColor; }
     function again() {
       buzz();
       wake();
-      closeWord(false);
+      closeWord(!!(loop && loop.ever)); // くり返しをやめるときは、流れていたなら続きから
       if (!us.length) {
         ad.seek(Math.max(0, ad.time() - 5));
         ad.play();
@@ -432,6 +440,7 @@ svg .f { fill: currentColor; }
         if (!u) return;
         held = true;
         buzz();
+        closeWord(false);
         play(u, false, true);
         toast('この文をくり返します(押すとやめる)', 1800);
       }, 520);
@@ -451,7 +460,7 @@ svg .f { fill: currentColor; }
 
     /* ----- 画面をさわる ----- */
     // iPhone は、2回つづけて押すのを「拡大」とみなしたり、あとから click を作って届けたり(指を離した瞬間に出たボタンが押されてしまう)する。
-    // どちらも止めて、指の上げ下げを直接見て数える。指は touch の知らせで(pointer の知らせは、端末が別の動きとみなすと途中で打ち切られる)、マウスとペンは pointer で
+    // どちらも止めて、指の上げ下げを直接見て数える。指は touch の知らせで(pointer の知らせは、端末が別の動きとみなすと途中で打ち切られる)、マウスは pointer で(iPad のペンは両方の知らせを出すので、touch だけで数える)
     let zoom = 1; // 1ポイントが、ページの中で何 px か
     let last = { t: -1e9, a: -1e9, x: 0 };
     let down = null;
@@ -471,7 +480,7 @@ svg .f { fill: currentColor; }
     finger('touchstart', (e, p) => (e.changedTouches.length > 1 || (down && since(down, e.timeStamp) < 600) ? drop1() : press(p, e.timeStamp)));
     finger('touchend', (e, p) => down && down.id === p.identifier && release(p, e.timeStamp));
     touch.addEventListener('touchcancel', drop1);
-    const mouse = (n, f) => touch.addEventListener(n, (e) => e.pointerType !== 'touch' && f(e));
+    const mouse = (n, f) => touch.addEventListener(n, (e) => !/touch|pen/.test(e.pointerType) && f(e));
     mouse('pointerdown', (e) => press(e, e.timeStamp));
     mouse('pointerup', (e) => release(e, e.timeStamp));
     mouse('pointercancel', drop1);
@@ -598,10 +607,7 @@ svg .f { fill: currentColor; }
           const s = el('span', 'w', k.t);
           const me = { i, j, t: k.t, w: true, el: s, n: words.length };
           words.push(me);
-          s.addEventListener('click', (e) => {
-            e.stopPropagation();
-            pickWord(me);
-          });
+          onPress(s, () => pickWord(me));
           inn.append(s);
         });
       });
@@ -638,6 +644,7 @@ svg .f { fill: currentColor; }
     let seq = 0;
     function pickWord(w) {
       buzz();
+      closePanel();
       const was = sel ? sel.was : ad.playing();
       if (!sel) ad.pause();
       let from = w.n;
@@ -817,7 +824,8 @@ svg .f { fill: currentColor; }
       body.append(choices('字の高さ', [[0, 'いちばん下'], [22, '少し上'], [48, 'もっと上']], P.lift, (v) => set('lift', v)));
       if (ls.length) {
         body.append(tracks('上の段(学ぶ言葉)', [], at(info.a), (v) => env.pick('a', info.list[v])));
-        body.append(tracks('下の段', [[-1, 'なし']], at(info.b), (v) => env.pick('b', info.list[v] || null)));
+        const auto = info.list.some((x) => base(x.lang) === 'ja') ? [] : [[-2, '日本語(自動の訳)']];
+        body.append(tracks('下の段', [...auto, [-1, 'なし']], info.b && info.b.id === 'yaku' ? -2 : at(info.b), (v) => env.pick('b', v === -2 ? { id: 'yaku', lang: 'ja' } : info.list[v] || null)));
       }
       if (info.audio.length > 1) body.append(choices('声', info.audio.map((x, i) => [i, x.label]), info.audio.findIndex((x) => x.on), (v) => env.audio(info.audio[v])));
       if (ad.shift && (A.length || B.length)) {

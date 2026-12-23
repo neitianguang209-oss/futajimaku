@@ -223,8 +223,13 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     leave: () => leave(c),
     pick(w, t) {
       remember(c, { [w]: t ? { id: t.id, lang: t.lang } : 0 });
-      if (w === 'b') own(c);
-      if (!t) {
+      if (w === 'b' && !t) own(c);
+      if (t && t.id === 'yaku') {
+        c.turn.b++;
+        c.noJa = true;
+        c.yaku = null;
+        needJa(c);
+      } else if (!t) {
         c.turn[w]++;
         c[w] = null;
         show(c);
@@ -296,7 +301,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
         note('字幕を取れない', { code: w, text: L.why });
         if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
         // 取り直しているあいだは、自動の訳でしのぐ
-        if (w === 'b' && base(cands[0].lang) === 'ja') {
+        if (w === 'b' && base(cands[0].lang) === 'ja' && (!c.b || c.b.id === 'yaku')) {
           c.noJa = true;
           needJa(c);
         }
@@ -405,7 +410,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       Y.fail++;
       Y.wait = now() + Math.min(120000, 8000 * Y.fail);
       L.why = '訳: ' + ((e && e.message) || e);
-      if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast('日本語の字幕が無い作品です。' + plain(e).message, 3200);
+      if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast(((S.tracks() || []).some((t) => base(t.lang) === 'ja') ? '日本語の字幕を取れませんでした。' : '日本語の字幕が無い作品です。') + plain(e).message, 3200);
     } finally {
       Y.busy = false;
     }
@@ -477,7 +482,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = Math.max(1, history.length - door + 1);
     if (history.length > n) history.go(-n);
     else location.assign(S.home);
-    setTimeout(() => S.id() && location.assign(S.home), 1500);
+    setTimeout(() => c === cur && S.id() && location.assign(S.home), 1500);
   }
 
   // どこまで見たかを、アプリに覚えてもらう

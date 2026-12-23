@@ -76,6 +76,8 @@ final class SiteView: NSObject {
     func still(_ on: Bool) {
         let v = web.scrollView
         if on {
+            miss = nil // 動画が見られているので、前に開けなかったことはもう関係ない
+            shell?.trouble(false)
             v.setZoomScale(v.minimumZoomScale, animated: false)
             v.setContentOffset(.zero, animated: false)
         }
