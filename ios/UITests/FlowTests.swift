@@ -334,6 +334,81 @@ final class FlowTests: XCTestCase {
         for x in (now.p["r"] as? [String: Any])?["log"] as? [String] ?? [] { log("    " + x) }
     }
 
+    /// 縮めて表示されるページ(Netflix・プライムのパソコン用ページと同じ)で、字幕が消えたあとに、前の字の切れ端が残らないか。写真の点を数えて確かめる
+    func test7Nokori() {
+        for page in ["nokori", "nokori-old"] where FileManager.default.fileExists(atPath: FlowTests.root + "/test/\(page).html") {
+            start(["FUTA_PAGE": "test/\(page).html"])
+            pause(1)
+            XCUIDevice.shared.orientation = .landscapeLeft
+            for step in 1...2 {
+                let end = Date().addingTimeInterval(60)
+                var r: [String: Any] = [:]
+                while Date() < end {
+                    r = now.p["r"] as? [String: Any] ?? [:]
+                    if r["step"] as? Int == step { break }
+                    pause(0.3)
+                }
+                guard r["step"] as? Int == step, let iw = r["iw"] as? Double, let p = Photo(XCUIScreen.main.screenshot().image.cgImage, wide: true) else {
+                    log("× 描き残し \(page) \(step): 場面が出ない \(now.o)")
+                    XCTFail("描き残しの場面が出ない")
+                    break
+                }
+                shot("\(page)-\(step)")
+                let k = Double(p.w) / iw
+                var bad: [String] = []
+                for a in r["dark"] as? [[Double]] ?? [] {
+                    let rows = p.rows(a, k) { $0.max()! > 40 }
+                    if !rows.isEmpty { bad.append("黒いはずの所に、明るい点のある行: \(rows.prefix(8))") }
+                }
+                for a in r["flat"] as? [[Double]] ?? [] {
+                    let c = p.rgb(Int(a[0] * k) + 1, Int(a[1] * k) + 1)
+                    let rows = p.rows(a, k) { v in zip(v, c).contains { abs($0 - $1) > 30 } }
+                    if c.max()! < 120 { bad.append("ボタンが光っていない \(c)") }
+                    if !rows.isEmpty { bad.append("1色のはずのボタンに、違う色の行: \(rows.prefix(8))") }
+                }
+                let name = "描き残し \(page) \(step)(\(r["name"] ?? "")・縮み \(r["scale"] ?? ""))"
+                log("\(bad.isEmpty ? "○" : "×") \(name)")
+                for b in bad { log("    " + b) }
+                if page == "nokori" { XCTAssert(bad.isEmpty, name + bad.joined(separator: "\n")) }
+                if step < 2 { app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }
+            }
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// 画面の写真。横向きのときは、起こしてから位置を数える(もとの写真は、いつもたて長のまま届く)
+    private struct Photo {
+        let w: Int
+        let h: Int
+        private let raw: Int
+        private let turned: Bool
+        private let d: [UInt8]
+
+        init?(_ image: CGImage?, wide: Bool) {
+            guard let g = image,
+                  let c = CGContext(data: nil, width: g.width, height: g.height, bitsPerComponent: 8, bytesPerRow: g.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            c.draw(g, in: CGRect(x: 0, y: 0, width: g.width, height: g.height))
+            guard let m = c.data else { return nil }
+            d = Array(UnsafeRawBufferPointer(start: m, count: g.width * g.height * 4))
+            raw = g.width
+            turned = wide && g.width < g.height
+            w = turned ? g.height : g.width
+            h = turned ? g.width : g.height
+        }
+
+        func rgb(_ x: Int, _ y: Int) -> [Int] {
+            let i = (turned ? x * raw + (raw - 1 - y) : y * raw + x) * 4
+            return i >= 0 && i + 2 < d.count ? [Int(d[i]), Int(d[i + 1]), Int(d[i + 2])] : [0, 0, 0]
+        }
+
+        /// 四角(ページの px)の中で、条件に合う点のある行
+        func rows(_ a: [Double], _ k: Double, _ hit: ([Int]) -> Bool) -> [Int] {
+            let x = Int(a[0] * k) + 1 ..< min(w, Int(a[2] * k))
+            return (Int(a[1] * k) + 1 ..< min(h, Int(a[3] * k))).filter { y in x.contains { hit(rgb($0, y)) } }
+        }
+    }
+
     /// 部品だけの試験(パソコンで回しているのと同じ物)を、iPhone の中で回す
     func test4Parts() {
         for p in ["core", "ui"] {

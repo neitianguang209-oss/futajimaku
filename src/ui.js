@@ -49,6 +49,8 @@
     for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
     return e;
   }
+  // 字を取り替える(同じ字なら何もしない)
+  const put = (e, s) => e.textContent !== s && e.replaceChildren(el('span', 'leaf', s));
   function button(cls, label, on, ...kids) {
     const b = el('button', cls, ...kids);
     b.type = 'button';
@@ -102,6 +104,10 @@ svg { display: block; }
 svg .l { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 svg .f { fill: currentColor; }
 .touch { position: absolute; inset: 0; touch-action: none; }
+/* 層: パソコン用のページは縮めて表示される。そのとき iPhone は、層の一部だけを描き直すと、境目に細い線(消したはずの字の切れ端)を残す。
+   そこで、変わる物を1つずつ別の層にして、いつも層ごと丸ごと描かせる。字(.leaf)は、変わるたびに新しい部品に取り替える */
+.leaf, .hide, .side, .round, .round svg, .shade, .top, .name, .ib, .seg button, .mid, .mid button, .mid svg, .bottom, .seek i, .seek u, .seek em, .chip, .card, .card > *, .panel, .ph, .opts button, .row.now, .toast, .extra button, .note { will-change: transform; }
+.leaf { display: block; }
 
 /* 字幕 */
 .subs { position: absolute; left: calc(var(--l) + 8px); right: calc(var(--r) + 8px); bottom: calc(var(--b) + var(--lift, 0px)); display: flex; flex-direction: column; align-items: center; gap: .18em;
@@ -111,7 +117,7 @@ svg .f { fill: currentColor; }
 .line.b { font-size: .84em; font-weight: 600; line-height: 1.38; max-width: min(100%, 38em); }
 .line:empty { display: none; }
 .edge .line { text-shadow: 0 0 .1em #000, 0 0 .16em #000, .055em .055em .03em #000, -.055em .055em .03em #000, .055em -.055em .03em #000, -.055em -.055em .03em #000, 0 .08em .2em rgba(0,0,0,.9); }
-.box .line > .in { background: rgba(0,0,0,.74); padding: .1em .42em .12em; border-radius: .18em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.box .line .in { background: rgba(0,0,0,.74); padding: .1em .42em .12em; border-radius: .18em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .w { border-radius: .2em; padding: .16em .02em; margin: -.16em -.02em; cursor: pointer; }
 .w.sel { background: var(--accent); color: #1a1408; text-shadow: none; }
 .hide { display: inline-flex; align-items: center; gap: .4em; font-size: .62em; font-weight: 600; padding: .32em .95em; border-radius: 9em; background: rgba(0,0,0,.46); color: rgba(255,255,255,.78); pointer-events: auto; min-height: 30px; }
@@ -158,7 +164,7 @@ svg .f { fill: currentColor; }
 .bottom { bottom: var(--b); gap: 10px; height: 46px; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .seek { position: relative; flex: 1; height: 44px; touch-action: none; }
 .seek i { position: absolute; top: 50%; left: 0; height: 4px; margin-top: -2px; border-radius: 2px; background: rgba(255,255,255,.32); width: 100%; }
-.seek i.done { width: calc(var(--p, 0) * 100%); background: var(--accent); }
+.seek i.done { transform: scaleX(var(--p, 0)); transform-origin: 0 50%; background: var(--accent); }
 .seek u { position: absolute; top: 50%; left: calc(var(--p, 0) * 100%); width: 16px; height: 16px; margin: -8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 .seek em { position: absolute; bottom: 38px; left: calc(var(--p, 0) * 100%); transform: translateX(-50%); font-style: normal; font-size: 14px; font-weight: 700; background: rgba(0,0,0,.8); border-radius: 8px; padding: 5px 9px; display: none; white-space: nowrap; }
 .seek.drag em { display: block; }
@@ -166,7 +172,7 @@ svg .f { fill: currentColor; }
 .chip.lit { background: var(--accent); color: #1a1408; }
 
 /* 単語の意味 */
-.card { position: absolute; left: 50%; transform: translateX(-50%); top: var(--cardt, auto); bottom: var(--cardb, 40%); width: min(460px, calc(100% - var(--l) - var(--r) - 16px)); max-height: var(--cardh, 60%); overflow: auto; overscroll-behavior: contain; background: rgba(28,28,30,.97); border-radius: 16px; padding: 12px 14px 13px; box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
+.card { position: absolute; left: 50%; transform: translateX(-50%); top: var(--cardt, auto); bottom: var(--cardb, 40%); width: min(460px, calc(100% - var(--l) - var(--r) - 16px)); max-height: var(--cardh, 60%); overflow: auto; overscroll-behavior: contain; background: #1c1c1e; border-radius: 16px; padding: 12px 14px 13px; box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
 .card.on { display: block; animation: up .16s ease; }
 @keyframes up { from { transform: translate(-50%, 10px); } }
 .card .hd { display: flex; align-items: center; gap: 2px; }
@@ -180,7 +186,7 @@ svg .f { fill: currentColor; }
 .card .tip { font-size: 11.5px; opacity: .55; margin-top: 7px; font-weight: 500; }
 
 /* 設定・字幕の一覧 */
-.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: rgba(24,24,26,.97); display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
+.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: #18181a; display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
 .panel.on { display: flex; animation: in .2s ease; }
 @keyframes in { from { transform: translateX(40px); } }
 .panel .ph { display: flex; align-items: center; font-size: 16px; font-weight: 800; flex: none; }
@@ -274,7 +280,8 @@ svg .f { fill: currentColor; }
     const lb = el('div', 'line b');
     const hid = button('hide', '日本語を見る', () => peek());
     const subs = el('div', 'subs', la, lb, hid);
-    const bAgain = button('round again', 'もう一度', () => (held ? (held = false) : again()), icon('again', 26), el('span', '', 'もう一度'));
+    const tAgain = el('span', '', el('span', 'leaf', 'もう一度'));
+    const bAgain = button('round again', 'もう一度', () => (held ? (held = false) : again()), icon('again', 26), tAgain);
     const bPeek = button('round peek', '日本語を見る', () => peek(), el('b', '', '日'), el('span', '', '見る'));
     const left = el('div', 'side left', bAgain);
     const right = el('div', 'side right', bPeek);
@@ -301,7 +308,7 @@ svg .f { fill: currentColor; }
     /* ----- 知らせ ----- */
     let toastT = 0;
     function toast(s, ms) {
-      toastEl.textContent = s;
+      put(toastEl, s);
       toastEl.classList.add('on');
       clearTimeout(toastT);
       toastT = setTimeout(() => toastEl.classList.remove('on'), ms || 1300);
@@ -337,7 +344,7 @@ svg .f { fill: currentColor; }
       paintRate();
     }
     function paintRate() {
-      bRate.textContent = (Number.isInteger(rate) ? rate.toFixed(1) : String(rate)) + '×';
+      put(bRate, (Number.isInteger(rate) ? rate.toFixed(1) : String(rate)) + '×');
       bRate.classList.toggle('lit', rate !== 1);
     }
     function cycleRate() {
@@ -371,7 +378,7 @@ svg .f { fill: currentColor; }
       loop = null;
       if (was.slow) setRate(P.rate, true);
       bAgain.classList.remove('lit');
-      bAgain.lastChild.textContent = 'もう一度';
+      put(tAgain, 'もう一度');
     }
 
     // もう一度: 1回押すと今の文の頭から。聞いている途中でもう1回押すと、その文だけゆっくり。続けて素早く押すと1つ前の文へ
@@ -409,7 +416,7 @@ svg .f { fill: currentColor; }
       loop = { u, slow, ever, at: performance.now() };
       if (slow) setRate(Math.min(SLOW, P.rate), true);
       bAgain.classList.toggle('lit', slow || ever);
-      bAgain.lastChild.textContent = ever ? 'くり返し中' : slow ? 'ゆっくり' : 'もう一度';
+      put(tAgain, ever ? 'くり返し中' : slow ? 'ゆっくり' : 'もう一度');
       ad.seek(Math.max(0, u.s - 0.12));
       ad.play();
       shown = '';
@@ -522,9 +529,9 @@ svg .f { fill: currentColor; }
       const d = ad.duration() || 0;
       const t = drag != null ? drag * d : ad.time();
       seek.style.setProperty('--p', d ? Math.min(1, t / d) : 0);
-      tNow.textContent = hms(t);
-      tAll.textContent = hms(d);
-      if (drag != null) bub.textContent = hms(t);
+      put(tNow, hms(t));
+      put(tAll, hms(d));
+      if (drag != null) put(bub, hms(t));
       paintPlay();
     }
 
@@ -597,7 +604,7 @@ svg .f { fill: currentColor; }
           inn.append(s);
         });
       });
-      box.replaceChildren(...(idx.length ? [inn] : []));
+      box.replaceChildren(...(idx.length ? [el('div', 'leaf', inn)] : []));
     }
 
     // 隠している日本語を見る。もうセリフが消えていたら、直前の文を英語といっしょに出し直す
@@ -897,7 +904,7 @@ svg .f { fill: currentColor; }
       rest = v;
       restBy = v ? by || 'ad' : '';
       host.classList.toggle('rest', v);
-      note.textContent = NOTE[restBy] || NOTE.ad;
+      put(note, NOTE[restBy] || NOTE.ad);
       note.classList.toggle('tap', restBy === 'hand');
       shown = '';
       env.rest && env.rest(v);
@@ -912,8 +919,8 @@ svg .f { fill: currentColor; }
       bPeek.style.display = P.mode === 'a' && B.length && A.length ? '' : 'none';
       const s1 = info.a ? short(info.a.lang) : '英';
       const s2 = info.b ? short(info.b.lang) : '日';
-      bPeek.firstChild.textContent = s2;
-      hid.textContent = long(info.b && info.b.lang) + 'を見る';
+      put(bPeek.firstChild, s2);
+      put(hid, long(info.b && info.b.lang) + 'を見る');
       seg.replaceChildren(
         ...[
           ['both', s1 + '＋' + s2],
