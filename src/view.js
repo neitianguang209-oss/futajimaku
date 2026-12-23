@@ -79,12 +79,13 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       return;
     }
     if (!chipEl) {
+      fitted = '';
       chipEl = document.createElement('futa-chip');
       const sh = chipEl.attachShadow({ mode: 'open' });
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = '字幕の画面へ';
-      b.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 20px;border-radius:23px;background:rgba(255,255,255,.96);color:#141414;font:700 15px/46px -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;box-shadow:0 3px 16px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent';
+      b.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 20px;border-radius:23px;background:rgba(255,255,255,.96);color:#141414;font:700 15px/46px -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;box-shadow:0 3px 16px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent;touch-action:manipulation';
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         if (cur) {
@@ -104,9 +105,16 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   /* ---------- 画面の大きさ ---------- */
 
   let geo = null; // アプリから届く、画面の大きさと切り欠き { w, h, l, r, t, b }(ポイント)
+  let fitted = '';
+  // 1ポイントが、ページの中で何 px にあたるか。窓の幅(innerWidth)は、向きが変わる途中で見当ちがいの値になるので、
+  // 字幕の画面そのものの幅で量る。見張り(beat)からも呼ぶので、途中の値を拾っても、すぐ直る
   function fit() {
-    const z = geo && geo.w ? window.innerWidth / geo.w : 1;
-    const zz = Math.abs(z - 1) < 0.02 || !isFinite(z) ? 1 : Math.round(z * 1000) / 1000;
+    const box = cur && cur.ui && cur.ui.on ? cur.ui.host.getBoundingClientRect().width : document.documentElement.clientWidth;
+    const z = geo && geo.w && box ? box / geo.w : 1;
+    const zz = z < 1.02 || !isFinite(z) ? 1 : Math.round(z * 1000) / 1000;
+    const key = (cur && cur.ui ? cur.id : '') + '|' + zz + '|' + JSON.stringify(geo);
+    if (key === fitted) return;
+    fitted = key;
     if (cur && cur.ui) cur.ui.fit({ ...(geo || {}), z: zz });
     if (chipEl) chipEl.style.zoom = zz;
   }
@@ -158,13 +166,27 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   const fresh = (id) => ({ id, born: now(), ui: null, a: null, b: null, off: false, want: false, turn: { a: 0, b: 0 }, shift: 0, lost: 0, shown: null, saveAt: 0, voiced: false, loaded: false });
 
+  const raw = (c) => (vid ? vid.currentTime + k.off + c.shift : 0);
   const adapter = (c) => ({
-    time: () => (vid ? vid.currentTime + k.off + c.shift : 0),
+    // 移動を頼んだら、着くまでは行き先に居ることにする(Netflix の移動は少しかかる)
+    time() {
+      const t = raw(c);
+      const a = c.aim;
+      if (!a) return t;
+      const old = t > a.from - 0.3 && t < a.from + ((now() - a.at) / 1000) * 2 + 0.3; // まだ、頼む前の続きを流している
+      if (!old || Math.abs(t - a.t) < a.near || now() - a.at > 5000) c.aim = null;
+      return c.aim ? a.t : t;
+    },
     duration: () => k.dur || 0,
     playing: () => !!vid && !vid.paused && !vid.ended,
     play: () => S.play(),
     pause: () => S.pause(),
-    seek: (t) => S.seek(Math.max(0, t - c.shift)),
+    seek(t) {
+      const from = raw(c);
+      const d = Math.abs(from - t);
+      c.aim = d < 0.6 ? null : { t, from, at: now(), near: Math.min(0.7, d / 2) };
+      S.seek(Math.max(0, t - c.shift));
+    },
     rate(r) {
       rate = r;
       rateAt = now();
@@ -172,7 +194,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       S.rate(r);
     },
     ad: () => why,
-    title: () => ({ service: S.name, video: c.id, url: pageUrl(c), ...S.title() }),
+    title: () => ({ service: KEY, video: c.id, url: pageUrl(c), ...S.title() }),
     extra: () => S.extra(),
     shift(d) {
       if (d === undefined) return c.shift;
@@ -238,23 +260,31 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   async function fetchOne(c, w, cands) {
     const my = ++c.turn[w];
     let err = null;
-    for (const t of cands.slice(0, 3)) {
-      try {
-        const r = await t.get();
-        if (c !== cur || my !== c.turn[w]) return false;
-        c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
-        show(c);
-        if (w === 'a') needJa(c);
-        return true;
-      } catch (e) {
-        err = e;
-        L.why = t.label + ': ' + ((e && e.message) || e);
+    for (const rest of [0, 5000, 10000, 20000, 40000, 60000]) {
+      // 電波のせいで取れなかったときは、間をおいて取り直す
+      if (rest) {
+        if (!err || !err.net) break;
+        await K.sleep(rest);
         if (c !== cur || my !== c.turn[w]) return false;
       }
-    }
-    if (err) {
-      note('字幕を取れない', { code: w, text: L.why });
-      if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+      for (const t of cands.slice(0, 3)) {
+        try {
+          const r = await t.get();
+          if (c !== cur || my !== c.turn[w]) return false;
+          c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
+          show(c);
+          if (w === 'a') needJa(c);
+          return true;
+        } catch (e) {
+          err = e;
+          L.why = t.label + ': ' + ((e && e.message) || e);
+          if (c !== cur || my !== c.turn[w]) return false;
+        }
+      }
+      if (err && !rest) {
+        note('字幕を取れない', { code: w, text: L.why });
+        if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+      }
     }
     return false;
   }
@@ -311,7 +341,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   function needJa(c) {
     if (!c.noJa || !c.a || base(c.a.lang) === 'ja' || (c.yaku && c.yaku.of === c.a)) return;
     const src = c.a;
-    const Y = { of: src, units: C.units(src.cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
+    // [Music] などの音の説明は、訳にも文の区切りにも入れない
+    const cues = src.cues.map((x) => ({ ...x, t: x.sfx ? '' : C.noSfx(x.t, src.lang) })).filter((x) => x.t);
+    const Y = { of: src, cues, units: C.units(cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
     c.yaku = Y;
     Y.ja = Y.units.map(() => '');
     if (src.rough) src.rough().then((r) => {
@@ -338,7 +370,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   // 見ている所の少し先まで、まとめて訳を頼む
   async function moreJa(c) {
     const Y = c.yaku;
-    if (!Y || Y.busy || Y.fail >= 3 || Y.of !== c.a || now() < Y.wait) return;
+    if (!Y || Y.busy || Y.of !== c.a || now() < Y.wait) return;
     const t = vid ? vid.currentTime + k.off : 0;
     const from = Math.max(0, Y.units.findIndex((u) => u.e > t - 1));
     let i = from;
@@ -347,7 +379,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = i === from ? 14 : 40; // はじめと、飛んだ直後は、少なく頼んで早く出す
     const idx = [];
     for (let j = i; j < Y.units.length && idx.length < n; j++) if (!Y.ja[j]) idx.push(j);
-    const say = (u) => Y.of.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
+    const say = (u) => Y.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
     Y.busy = true;
     try {
       const r = await native('cloud', { action: 'yaku', lang: base(Y.of.lang), title: S.title().title, lines: idx.map((j) => say(Y.units[j])), before: Y.units.slice(Math.max(0, i - 5), i).map(say) });
@@ -359,7 +391,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       paintJa(c);
     } catch (e) {
       Y.fail++;
-      Y.wait = now() + 8000 * Y.fail;
+      Y.wait = now() + Math.min(120000, 8000 * Y.fail);
       L.why = '訳: ' + ((e && e.message) || e);
       if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast('日本語の字幕が無い作品です。' + plain(e).message, 3200);
     } finally {
@@ -369,17 +401,34 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   /* ---------- 開け閉め ---------- */
 
+  // 字幕の画面を開いた・閉じたの知らせ。アプリは、開いているあいだ横向きにして帯をしまう。
+  // 次の動画へ移るだけのときは、すぐ次が始まるので少し待つ(続けて見るたびに、画面が縮んだり回ったりしないように)
+  let later = 0;
+  const settle = () => {
+    if (!later) return;
+    clearTimeout(later);
+    later = 0;
+    tell('screen', { on: false, next: true });
+  };
+  function screen(on, next) {
+    clearTimeout(later);
+    later = 0;
+    if (on || !next) tell('screen', { on, next: false });
+    else later = setTimeout(settle, 8000);
+  }
+
   function open(c) {
     chip(false);
     addCss();
     cls('futa-on', true);
     stage(true);
-    tell('screen', { on: true });
+    screen(true);
     rate = (prefs && prefs.rate) || 1;
     rateTry = 0;
     k = S.clock();
     c.ui = root.FutaUI(adapter(c), envOf(c));
     c.ui.open();
+    fitted = '';
     fit();
     home(vid);
     if (S.sound && !c.heard) c.heard = !!S.sound() || true;
@@ -387,7 +436,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (c.a || c.b) show(c, true);
     else load(c);
   }
-  function close(c) {
+  function close(c, next) {
     if (!c || !c.ui) return;
     save(c, true);
     const ui = c.ui;
@@ -397,7 +446,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     cls('futa-on', false);
     cls('futa-hide', false);
     if (vid && rate !== 1) S.rate(1);
-    tell('screen', { on: false });
+    screen(false, next);
   }
   function leave(c) {
     const how = S.leave();
@@ -421,8 +470,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   // どこまで見たかを、アプリに覚えてもらう
   function save(c, force) {
-    if (!vid || !k.dur || k.dur === Infinity || k.ok === false || why) return;
-    const t = vid.currentTime + k.off;
+    if (!vid || !k.dur || k.dur === Infinity || k.ok === false) return;
+    let t = vid.currentTime + k.off;
+    const end = why === 'end' && t > k.dur * 0.8; // 見終わりの画面が出たら、最後まで見たことにする(「続きから」に残さない)
+    if (why && !end) return;
+    if (end) t = k.dur;
     if (t < 20 || (!force && now() - c.saveAt < 15000)) return;
     c.saveAt = now();
     tell('watch', { service: KEY, video: c.id, ...S.title(), url: pageUrl(c), t: Math.round(t), dur: Math.round(k.dur) });
@@ -438,7 +490,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const id = S.id();
       if ((cur ? cur.id : '') !== id) {
         if (!cur) door = history.length;
-        close(cur);
+        close(cur, !!id);
+        if (!id) settle();
         chip(false);
         S.reset(id);
         cur = id ? fresh(id) : null;
@@ -460,8 +513,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const was = why;
       why = ad ? 'ad' : bad ? 'err' : S.modal() ? 'ask' : S.over && S.over() ? 'end' : '';
       if (why !== was) {
+        c.ui.tick(); // 「ゆっくり」の途中なら、先に片づける(そこで速さが戻る)
         if (why === 'ad' && rate !== 1) S.rate(1); // 広告は、ふつうの速さで流す
-        c.ui.tick();
+        if (why === 'end') save(c, true);
         hide(c);
       }
       addCss(); // サイトが頭の部分を書き直しても、付け直す
@@ -469,6 +523,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const inFull = document.fullscreenElement || document.webkitFullscreenElement;
       const place = inFull || document.body;
       if (place && c.ui.host.parentNode !== place) place.append(c.ui.host);
+      fit();
       if (why) return;
       k = S.clock();
       if (k.ok === false) {
@@ -504,18 +559,22 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       }
       return;
     }
-    if (c.off) return chip(!!vid);
+    if (c.off) return chip(!!vid && c.off !== 'none');
     if (!live) {
       if (!ad && now() - c.born > 40000) note(vid ? '再生が始まらない' : '動画が見つからない');
       return;
     }
     const au = S.auto();
     if (au === null) {
-      if (now() - c.born < 9000) return;
-      note('作品の説明が来ない');
+      if (now() - c.born > 9000) {
+        note('作品の説明が来ない');
+        chip(true);
+      }
+      return;
     }
     if (au) open(c);
     else {
+      settle();
       c.off = true;
       if (S.tracks() && S.tracks().length) chip(true);
       else c.off = 'none';
@@ -530,7 +589,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const t = (x) => (x ? x.label + ' ' + x.cues.length + '行' : 'なし');
     return {
       サービス: S.name,
-      ページ: location.hostname + location.pathname.replace(/[A-Z0-9]{10,}|\d{5,}/gi, '…'),
+      ページ: location.hostname + location.pathname.replace(/[^/]+/g, (x) => (/^(watch|browse|title|gp|video|detail|dp|storefront|region|-|[a-z]{2})$/.test(x) ? x : '…')),
       見る画面: !!(c && c.ui),
       動画: v ? { 元: (v.currentSrc || (v.srcObject ? 'srcObject' : '')).slice(0, 12), 長さ: Math.round(v.duration || 0), 大きさ: v.videoWidth + '×' + v.videoHeight, 状態: v.readyState + (v.paused ? ' 停止' : ' 再生') + (v.error ? ' エラー' + v.error.code : '') } : 'なし',
       上の段: t(c && c.a),

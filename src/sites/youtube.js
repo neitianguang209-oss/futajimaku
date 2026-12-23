@@ -62,7 +62,7 @@
         L.ask('capBack');
       }
       if (r === 'x') throw new Error('動画が変わりました');
-      if (!r) throw new Error('YouTube から字幕を受け取れませんでした');
+      if (!r) throw Object.assign(new Error('YouTube から字幕を受け取れませんでした'), { net: true });
       return r;
     }
 
@@ -89,6 +89,7 @@
               text = await L.text(u.href, { credentials: 'include', referrerPolicy: undefined });
               break;
             } catch (e) {
+              if (e.net) used--; // 届かなかった頼みは、数に入れない
               if (e.status !== 429) throw e;
             }
           }

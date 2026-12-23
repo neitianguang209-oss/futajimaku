@@ -81,7 +81,7 @@ extension HomeView: WKScriptMessageHandlerWithReply {
             load()
         case "update":
             Task { @MainActor in
-                await Scripts.shared.refresh(force: true)
+                guard await Scripts.shared.refresh(force: true) else { return replyHandler(nil, "新しい中身を取り込めませんでした。電波か、アプリの入れ直しを確かめてください") }
                 replyHandler(["ver": Scripts.shared.pack.ver, "changed": Scripts.shared.pack.ver != self.ver] as [String: Any], nil)
             }
         default:

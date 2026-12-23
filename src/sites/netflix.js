@@ -16,6 +16,7 @@
     let audios = null;
     let name = null;
     let line = Promise.resolve(); // 読み込みの頼みごとは1つずつ
+    let was = ''; // 前に見ていた作品
 
     const id = () => (/^\/watch\/(\d+)/.exec(location.pathname) || [])[1] || '';
     const movie = () => (st && st.id) || id();
@@ -52,6 +53,13 @@
       if (Math.abs(d - off) > 0.35) off = Math.abs(d) < 0.35 ? 0 : d;
     }
 
+    // いま電波が届いているか。届いていなければ、あとで取り直してもらう
+    const alive = () =>
+      fetch('/favicon.ico', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
+        if (!ok) throw Object.assign(new Error('電波が届いていません'), { net: true });
+        return true;
+      });
+
     // その字幕の住所をもらう。まだ無ければ、だんだん強い頼み方に変えていく
     async function files(t) {
       const m = movie();
@@ -69,6 +77,8 @@
       await L.later('load', 12000, t.tid).catch((e) => (L.why = String(e.message)));
       if (await until(look, 2500, 250)) return have();
       if (movie() !== m) throw new Error('作品が変わりました');
+      // 電波が切れているときに 2) をすると、Netflix は再生ごとエラーで閉じ、4) は「つながりません」で止まる
+      await alive();
       // 2) 画面の字幕をいったん切り替えて読み込ませ、すぐ戻す
       if (L.ask('swap', t.tid)) {
         const ok = await until(look, 8000, 250);
@@ -79,6 +89,7 @@
       pull(true);
       if (have()) return have();
       // 4) はじめから全部の言葉をもらう形で、1回だけ開き直す
+      await alive();
       let once = true;
       try {
         once = !sessionStorage.getItem(RETRY + m);
@@ -92,8 +103,7 @@
       }
       throw new Error('Netflix から字幕を受け取れませんでした');
     }
-    async function read(t) {
-      const f = await files(t);
+    async function read(t, f) {
       const names = Object.keys(f).sort((a, b) => (ORDER.indexOf(a) + 1 || 9) - (ORDER.indexOf(b) + 1 || 9));
       let best = null;
       let err;
@@ -113,7 +123,8 @@
     function get(t) {
       const k = movie() + '\t' + t.tid;
       if (!ready.has(k)) {
-        const p = (line = line.catch(() => {}).then(() => read(t)));
+        line = line.catch(() => {}).then(() => files(t));
+        const p = line.then((f) => read(t, f));
         ready.set(k, p);
         p.catch(() => ready.delete(k));
       }
@@ -156,6 +167,8 @@
       css: '.player-timedtext{visibility:hidden!important;opacity:0!important}',
       stage: () => null,
       reset() {
+        was = st ? st.id : '';
+        line = Promise.resolve();
         st = null;
         at = 0;
         off = 0;
@@ -163,7 +176,8 @@
         name = null;
         ready = new Map();
       },
-      auto: () => (st && st.id ? true : null),
+      // 住所だけ先に次の話へ変わり、前の話のプレーヤーがまだ残っているあいだは待つ
+      auto: () => (st && st.id && (st.id === id() || st.id !== was) ? true : null),
       orig() {
         const xs = audioNow().filter((a) => !a.assist);
         const o = xs.find((a) => a.orig) || xs.find((a) => a.on);
@@ -218,7 +232,7 @@
       diag() {
         const x = lists.get(movie());
         const xs = x ? [...x.list.values()] : [];
-        return { プレーヤー: st ? st.sid : 'なし', 作品: movie(), 一覧: xs.length + '本', 住所あり: xs.filter((t) => Object.keys(t.files).length).map((t) => t.lang + (t.cc ? '(CC)' : '')).join(' '), ずれ: off.toFixed(2) + '秒', 音声: st && st.audio };
+        return { プレーヤー: st ? st.sid : 'なし', 作品: !!movie(), 一覧: xs.length + '本', 住所あり: xs.filter((t) => Object.keys(t.files).length).map((t) => t.lang + (t.cc ? '(CC)' : '')).join(' '), ずれ: off.toFixed(2) + '秒', 音声: st && st.audio };
       },
     };
   };

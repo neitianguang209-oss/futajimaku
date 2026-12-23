@@ -91,10 +91,24 @@
     if (!r.ok) throw new Error(/bad key/.test((j && j.message) || '') ? '合言葉が古くなっています' : 'いまは保存先につながりません');
     return j;
   }
+  // 手元で変えた分は、順に送る
+  let edits = 0;
+  let sending = Promise.resolve();
+  function send(action, args) {
+    edits++;
+    const p = sending.then(() => api(action, args));
+    sending = p.catch(() => {});
+    return p;
+  }
   async function pull() {
     if (!key()) return;
     try {
-      const j = await api('load');
+      let j, n;
+      do {
+        await sending;
+        n = edits;
+        j = await api('load');
+      } while (n !== edits); // 読み込みのあいだに変えたら、届いた一覧はもう古いので読み直す
       words = j.words || [];
       cloud = j.watch || [];
       store.set('words', words);
@@ -173,7 +187,7 @@
       const k = x.service + '|' + x.video;
       if (!m.has(k) || time(m.get(k)) < time(x)) m.set(k, x);
     }
-    return [...m.values()].filter((x) => x.dur > 0 && x.t / x.dur < 0.95).sort((a, b) => time(b) - time(a)).slice(0, 8);
+    return [...m.values()].filter((x) => x.dur - x.t > Math.max(20, x.dur * 0.05)).sort((a, b) => time(b) - time(a)).slice(0, 8);
   }
   const left = (x) => {
     const m = Math.max(1, Math.round((x.dur - x.t) / 60));
@@ -196,7 +210,7 @@
             store.set('watch', cloud);
             paintWatch();
             if (port) native('unwatch', { service: x.service, video: x.video }).catch(() => {});
-            if (key()) api('unwatch', { service: x.service, video: x.video }).catch(() => {});
+            if (key()) send('unwatch', { service: x.service, video: x.video }).catch(say);
           })))),
     );
   }
@@ -220,11 +234,33 @@
     const p = (n) => String(n).padStart(2, '0');
     return s >= 3600 ? Math.floor(s / 3600) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60) : Math.floor(s / 60) + ':' + p(s % 60);
   };
-  function change(x, v) {
-    x.known = v;
+  const same = (x) => words.find((y) => y.id === x.id); // 読み直すと中の物が入れ替わるので、番号で探す
+  function put(xs) {
+    words = xs;
     store.set('words', words);
     paintWords();
-    api('known', { id: x.id, known: v }).catch(say);
+  }
+  // 見た目を先に変えてから送る。続けて押した分が全部終わったとき、裏側と食いちがっていたら(届かなかったら)見た目を戻す
+  const real = new Map();
+  function sync(k, was, v, show, action, args) {
+    const r = real.get(k) || { v: was, n: 0 };
+    real.set(k, r);
+    r.n++;
+    show(v);
+    send(action, args)
+      .then(() => (r.v = v), say)
+      .then(() => {
+        if (--r.n) return;
+        real.delete(k);
+        if (r.v !== v) show(r.v);
+      });
+  }
+  function change(x, v) {
+    const show = (k) => {
+      (same(x) || x).known = k;
+      put(words);
+    };
+    sync('known' + x.id, !v, v, show, 'known', { id: x.id, known: v });
   }
   function wordCard(x) {
     const e = h('div', { class: 'word' + (opened.has(x.id) ? ' open' : '') });
@@ -240,20 +276,16 @@
         h('button', { class: 'src', type: 'button', onclick: () => go(x.service, sceneUrl(x, x.t - 2)), disabled: !NAMES[x.service] }, NAMES[x.service] ? icon('play', 17) : '', h('span', null, hms(x.t) + '　' + [x.title, x.part].filter(Boolean).join(' '))),
         ib('check', known ? 'まだ覚えていないに戻す' : '覚えた', () => {
           change(x, !x.known);
-          if (x.known) toast('「覚えた」に移しました', () => change(x, false));
+          if ((same(x) || x).known) toast('「覚えた」に移しました', () => change(x, false));
         }, x.known ? 'lit' : ''),
         ib('trash', '消す', () => {
           const i = words.indexOf(x);
-          words.splice(i, 1);
-          store.set('words', words);
-          paintWords();
-          api('unsave', { id: x.id }).catch(say);
-          toast('消しました', () => {
-            words.splice(i, 0, x);
-            store.set('words', words);
-            paintWords();
-            api('restore', { id: x.id }).catch(say);
-          });
+          const show = (on) => {
+            if (!on) put(words.filter((y) => y.id !== x.id));
+            else if (!same(x)) put([...words.slice(0, i), x, ...words.slice(i)]);
+          };
+          toast('消しました', () => sync('gone' + x.id, false, true, show, 'restore', { id: x.id }));
+          sync('gone' + x.id, true, false, show, 'unsave', { id: x.id });
         })),
     );
     if (mask) e.addEventListener('click', (ev) => {

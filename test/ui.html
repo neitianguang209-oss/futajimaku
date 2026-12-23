@@ -25,10 +25,11 @@
     ad: () => T.ad, title: () => ({ service: 'demo', video: 'v1', title: '題', part: '第1話', url: 'https://example.com/' }), extra: () => T.extra,
   };
   const saved = [];
+  let slow = null; // 説明を待たせるとき
   const env = {
     prefs: () => prefs, savePrefs: (p) => (prefs = p),
     dict: async (w) => (w === 'bring' ? { word: 'bring', mean: '持ってくる' } : null),
-    explain: async (x) => ({ word: 'bring up', mean: '切り出す', note: 'メモ', _: (log.push('explain ' + x.word + '｜' + x.line + '｜' + x.ja)) }),
+    explain: async (x) => (await slow, { word: 'bring up', mean: '切り出す', note: 'メモ', _: (log.push('explain ' + x.word + '｜' + x.line + '｜' + x.ja)) }),
     save: async (x) => (saved.push(x), { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
     native: (n) => n === 'buzz' || log.push('native ' + n), has: () => false, leave: () => log.push('leave'),
     pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), rest: (v) => log.push('rest ' + v),
@@ -43,7 +44,8 @@
   const lb = () => $('.line.b').textContent;
   const go = (t) => ((T.t = t), ui.tick());
   const take = () => log.splice(0).join(',');
-  const tap = (x, y) => $('.touch').dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y || 100 }));
+  const finger = (n, x, y) => $('.touch').dispatchEvent(new PointerEvent(n, { bubbles: true, clientX: x, clientY: y || 100, pointerId: 1, isPrimary: true }));
+  const tap = (x, y) => (finger('pointerdown', x, y), finger('pointerup', x, y));
   const seen = (e) => getComputedStyle(e).display !== 'none';
 
   run(async () => {
@@ -144,6 +146,11 @@
     tap(W * 0.5);
     await sleep(300);
     ok('1回タップ=帯の出し入れ', $('.wrap').classList.contains('bars'), !was);
+    finger('pointerdown', W * 0.5);
+    finger('pointerup', W * 0.5 + 90);
+    await sleep(300);
+    ok('なぞっただけなら、押したことにしない', $('.wrap').classList.contains('bars'), !was);
+    ok('2回押しを、拡大に取られない(iPhone)', [...root.querySelectorAll('*')].filter((e) => e.tagName !== 'STYLE' && !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).length, 0);
 
     // 英だけ
     [...$('.seg').children][1].click();
@@ -199,6 +206,31 @@
     ok('画面をさわると閉じて、続きから', [$('.card').classList.contains('on'), take()], [false, 'play']);
     await sleep(340);
 
+    // 選んでいる間に字幕が描き直されても、色とカードは残る
+    go(10);
+    word('bring').click();
+    await sleep(30);
+    ui.patch({ ...b, cues: b.cues.map((c) => ({ ...c })) });
+    ui.tick();
+    ok('描き直しても、選んだ語の色は残る', [...root.querySelectorAll('.w.sel')].map((x) => x.textContent), ['bring']);
+    // 説明が届く前に ☆ を押す
+    let go2;
+    slow = new Promise((r) => (go2 = r));
+    word('figured').click();
+    await sleep(20);
+    const n0 = saved.length;
+    [...$('.card').querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '保存').click();
+    await sleep(20);
+    tap(10, 10);
+    go2();
+    await sleep(40);
+    slow = null;
+    ok('説明より先に保存しても、あとから意味が足される', [saved.length - n0, saved[saved.length - 1].here, saved[saved.length - 1].base], [2, '切り出す', 'bring up']);
+    saved.length = 1;
+    take();
+    T.play = true;
+    await sleep(340);
+
     // 文まるごとの保存(消えた直後でも)
     go(14.6);
     btn('この文を保存').click();
@@ -215,6 +247,14 @@
     ok('行を押すと、そこから', take(), 'seek 19.90,play');
     go(20.5);
     ok('印も動く', rows.findIndex((r) => r.classList.contains('now')), 4);
+    let moved = 0;
+    const list = $('.panel .body');
+    list.scrollTo = () => moved++;
+    go(13);
+    ok('一覧は、いまの行を追いかける', moved, 1);
+    list.dispatchEvent(new Event('wheel'));
+    go(20.5);
+    ok('自分で動かしたら、追いかけない', [moved, rows.findIndex((r) => r.classList.contains('now'))], [1, 4]);
     T.extra = [{ label: 'イントロを飛ばす', run: () => log.push('intro') }];
     for (let i = 0; i < 8; i++) ui.tick();
     ok('一覧を開いている間は、飛ばすボタンを隠す', seen($('.extra')), false);
@@ -280,6 +320,24 @@
     await sleep(520);
     go(22);
     ok('終わると、選んでいた速さへ戻る', T.rate, 0.85);
+
+    // 1つの訳が、英語2枚にまたがる
+    const C1 = [{ s: 1, e: 3, t: 'I wanted to say' }, { s: 3, e: 5, t: 'that I am sorry.' }, { s: 6, e: 7, t: 'Okay.' }];
+    ui.setSubs({ ...a, cues: C1 }, { ...b, cues: [{ s: 1, e: 5, t: 'ごめんと言いたくて' }, { s: 6, e: 7, t: 'いいよ' }] });
+    [...$('.seg').children][1].click();
+    go(2);
+    $('.peek').click();
+    go(4);
+    ok('同じ訳のあいだは、英語が次の1枚になっても開いたまま', [la(), lb()], ['that I am sorry.', 'ごめんと言いたくて']);
+    go(6.5);
+    ok('次の訳では、また隠れる', lb(), '');
+    [...$('.seg').children][0].click();
+    // 自動の訳: 音の説明だけ外し、( )は残す
+    ui.setSubs({ ...a, cues: C1 }, { ...b, id: 'yaku', sfx: false, cues: [{ s: 1, e: 3, t: '[音楽]' }, { s: 3, e: 5, t: '彼は(たぶん)来る' }] });
+    go(1.5);
+    const none = lb();
+    go(4);
+    ok('自動の訳の、音の説明と( )', [none, lb()], ['', '彼は(たぶん)来る']);
 
     // 字幕が片方だけ・無い
     ui.setSubs(a, null);

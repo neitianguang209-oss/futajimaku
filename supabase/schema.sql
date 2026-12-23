@@ -40,6 +40,7 @@ alter table public.futa_watch enable row level security;
 alter table public.futa_cache enable row level security;
 alter table public.futa_log enable row level security;
 revoke all on public.futa_words, public.futa_watch, public.futa_cache, public.futa_log from anon, authenticated;
+grant select, insert, update, delete on public.futa_cache to service_role; -- 関数(index.ts)が直に読み書きする
 
 create or replace function public.futa_api(p_key text, p_action text, p_args jsonb default '{}'::jsonb)
 returns jsonb language plpgsql security definer set search_path to 'public', 'extensions' as $function$
@@ -72,7 +73,9 @@ begin
               coalesce((a->>'t')::real, 0), v_label)
       returning id into v_id;
     else
-      update futa_words set mean = coalesce(nullif(left(a->>'mean', 600), ''), mean), here = coalesce(nullif(left(a->>'here', 400), ''), here),
+      -- 同じ物をもう一度保存したとき(あとから届いた意味も、ここで足される)
+      update futa_words set base = coalesce(nullif(left(a->>'base', 120), ''), base), ja = coalesce(nullif(left(a->>'ja', 600), ''), ja),
+             mean = coalesce(nullif(left(a->>'mean', 600), ''), mean), here = coalesce(nullif(left(a->>'here', 400), ''), here),
              note = coalesce(nullif(left(a->>'note', 600), ''), note), updated_at = now() where id = v_id;
     end if;
     return jsonb_build_object('ok', true, 'id', v_id);

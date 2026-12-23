@@ -99,7 +99,7 @@
       getTimedTextTrackList: () => texts,
       getTimedTextTrack: () => tx,
       setTimedTextTrack: (t) => { calls.push(['text', t.trackId]); tx = t; return has('noswap') ? Promise.reject(new Error('x')) : hydrate(t.trackId); },
-      seek: (ms) => { calls.push(['seek', ms]); video.currentTime = (ms + shift) / 1000; },
+      seek: (ms) => { calls.push(['seek', ms]); setTimeout(() => (video.currentTime = (ms + shift) / 1000), has('slow') ? 700 : 0); },
       play: () => { calls.push(['play']); return video.play(); },
       pause: () => { calls.push(['pause']); video.pause(); },
       getAdManager: () => ad,
@@ -121,6 +121,11 @@
           b.onclick = () => calls.push(['skip']);
           box.append(b);
         }
+      },
+      over(v) {
+        const o = box.querySelector('.postplay');
+        if (o) o.remove();
+        if (v) box.insertAdjacentHTML('beforeend', '<div class="postplay" style="position:absolute;inset:60px">次の話</div>');
       },
       still(v) {
         const o = box.querySelector('[role=dialog]');

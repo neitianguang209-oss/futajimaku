@@ -62,6 +62,7 @@ if (V) {
       panel: line('.panel.on .ph span'),
       note: line('.note'),
       toast: line('.toast.on'),
+      z: parseFloat(u.host.style.getPropertyValue('--z')) || 0, // ボタンや字の倍率(1ポイントが何 px か)
       size: parseFloat(getComputedStyle(r.querySelector('.subs')).fontSize),
       bars: r.querySelector('.wrap').classList.contains('bars'),
       hideSite: document.documentElement.classList.contains('futa-hide'),

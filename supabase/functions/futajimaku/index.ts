@@ -51,7 +51,7 @@ type Ask = { system: string; text: string; max: number; json?: boolean };
 
 // 1つのモデルに頼む。文字が届くたびに onText へ渡す
 async function call(model: string, key: string, q: Ask, signal: AbortSignal, onText: (s: string) => void) {
-  const gc: Record<string, unknown> = { maxOutputTokens: q.max, temperature: 0.3, thinkingConfig: { thinkingLevel: 'LOW' } };
+  const gc: Record<string, unknown> = { maxOutputTokens: q.max, thinkingConfig: { thinkingLevel: 'LOW' } };
   if (q.json) gc.responseMimeType = 'application/json';
   const send = () =>
     fetch(`${GEMINI}models/${model}:streamGenerateContent?alt=sse`, {
@@ -181,7 +181,7 @@ async function explain(b: any) {
     `押された言葉: ${word}`,
   ].filter(Boolean).join('\n');
   const r = await fastest(
-    { system: EXPLAIN, text, max: 1200, json: true },
+    { system: EXPLAIN, text, max: 4096, json: true }, // 上限には、答える前に考える分も入る
     (s) => {
       const o = readObj(s);
       const one = Array.isArray(o) ? o[0] : o;
@@ -224,8 +224,9 @@ async function yaku(b: any, emit: (o: Line) => void) {
   if (!key) return 'AI のキーがありません';
   const got: string[] = lines.map(() => '');
   const why: string[] = [];
+  let ended = 0; // 最後まで書き終えた回数
   for (const model of [...models.slice(0, 2), ...models]) {
-    const left = lines.map((_, i) => i).filter((i) => !got[i]);
+    const left = lines.map((_, i) => i).filter((i) => lines[i] && !got[i]);
     if (!left.length) break;
     const text =
       (title ? `動画: ${title}\n` : '') +
@@ -254,6 +255,7 @@ async function yaku(b: any, emit: (o: Line) => void) {
         }
       });
       take(out);
+      if (got.some(Boolean) && ++ended > 1) break; // 2回頼んでも抜ける行は、あきらめる(できた訳まで待たせない)
     } catch (e) {
       why.push(ctrl.signal.aborted ? `${model} 止まった` : e instanceof Error ? e.message : String(e));
       await new Promise((r) => setTimeout(r, 500));
@@ -263,7 +265,8 @@ async function yaku(b: any, emit: (o: Line) => void) {
   }
   if (why.length) console.log('yaku:', why.join(' | ').slice(0, 300));
   const n = got.filter(Boolean).length;
-  if (n >= lines.length * 0.95) await db.from('futa_cache').upsert({ key: ck, data: got, at: new Date().toISOString() });
+  const miss = lines.filter((x, i) => x && !got[i]).length;
+  if (n && miss <= Math.max(1, lines.length * 0.05)) await db.from('futa_cache').upsert({ key: ck, data: got, at: new Date().toISOString() });
   return n ? '' : /429|503/.test(why.join(' ')) ? 'AI が混み合っています' : '訳が返ってきませんでした';
 }
 

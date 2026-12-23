@@ -153,7 +153,7 @@
       const words = [];
       for (const e of ev) {
         for (const g of e.segs) {
-          const t = (g.utf8 || '').replace(/\s+/g, ' ');
+          const t = (g.utf8 || '').replace(/\s+/g, ' ').replace(/\[ ?_+ ?\]/g, '___'); // 伏せ字は、音の説明ではなく文の中の1語
           if (t.trim()) words.push({ s: (e.tStartMs + (g.tOffsetMs || 0)) / 1000, t: t.trim(), sp: /^\s/.test(g.utf8) || !g.tOffsetMs, e: (e.tStartMs + (e.dDurationMs || 4000)) / 1000 });
         }
       }
@@ -249,10 +249,11 @@
   // 耳の不自由な人向けの説明([door opens]・(笑い声)・JOHN: など)を外す。セリフが残らなければ空
   function noSfx(t, lang) {
     const cjk = CJK.test(lang || '');
-    const ls = t.split('\n').map((l) => {
-      let x = l.replace(/\[[^\]]*\]/g, '').replace(/［[^］]*］/g, '');
-      x = x.replace(cjk ? /[（(][^）)]*[）)]/g : /\([^)]*\)/g, '');
-      if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:\s*/, '$1');
+    // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・文の終わりのあと・名前のあとにあるものだけ
+    t = t.replace(/\[[^\]]*\]|［[^］]*］/g, '');
+    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\([^)]*\)|(?<=[.?!…♪"”]\s*)\([^)]*\)$|\([^)]*\)(?=:)/gm, '$1');
+    const ls = t.split('\n').map((x) => {
+      if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:(?!\d)\s*/, '$1');
       x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
       return /^[-–—−－‐♪♫#\s:.…]*$/.test(x) ? '' : x;
     });
@@ -341,9 +342,9 @@
       const c = [...new Set(b.flatMap((j) => link.ba[j]))];
       a = c.length > 1 ? [c.reduce((p, q) => (Math.abs(mid(A[q]) - t) < Math.abs(mid(A[p]) - t) ? q : p))] : c;
     } else if (a.length === 1 && b.length === 1 && link.ab[a[0]].length && !link.ab[a[0]].includes(b[0])) {
-      // 次のセリフの日本語がひと足先に出ている(英語はまだ前のセリフ)ときは、英語に合わせる
-      const c = link.ab[a[0]];
-      if (A[a[0]].e - t < 0.7 || t - A[a[0]].s < 0.7) b = [c[c.length - 1]];
+      // 区切りのずれで、となりのセリフの日本語が出ているあいだは、英語の相手のうち、いまにいちばん近い1枚にする
+      const far = (j) => Math.max(B[j].s - t, t - B[j].e);
+      b = [link.ab[a[0]].reduce((p, q) => (far(q) < far(p) ? q : p))];
     }
     return { a, b };
   }
@@ -355,7 +356,8 @@
   function units(cues, lang) {
     const out = [];
     let u = null;
-    const cjk = CJK.test(lang || '');
+    // 句点を付けない字幕(日本語・韓国語や、句読点の無い自動字幕)は、1枚を1つの文とみなす
+    const solo = /^(ja|zh|yue|ko)/.test(lang || '') || (cues.length > 8 && cues.filter((c) => END.test(c.t)).length < cues.length * 0.2);
     cues.forEach((c, i) => {
       const n = cues[i + 1];
       if (!u) u = { i, j: i, s: c.s, e: c.e };
@@ -364,7 +366,7 @@
         u.e = Math.max(u.e, c.e);
       }
       const last = c.t.split(/\s+/).pop() || '';
-      const done = cjk || c.sfx || (END.test(c.t) && !ABBR.test(last)) || DASH.test(c.t);
+      const done = solo || c.sfx || (END.test(c.t) && !ABBR.test(last)) || DASH.test(c.t);
       const far = !n || n.s - c.e > 0.8 || n.e - u.s > 11 || DASH.test(n.t);
       if (done || far) {
         out.push(u);

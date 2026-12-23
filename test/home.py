@@ -39,6 +39,7 @@ CLOUD = [
     {'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak? We are not ready | Bill Gates | TED', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 300, 'dur': 516, 'updated_at': '2099-01-01T00:00:00Z'},
 ]
 sent = []
+slow = {'load': 0, 'bad': False}  # 読み込みを待たせる秒数・送る分だけ失敗させる
 
 
 def rpc(u, req):
@@ -50,7 +51,10 @@ def rpc(u, req):
     if b.get('p_key') != 'test-key':
         return 400, head, json.dumps({'message': 'bad key'})
     if b.get('p_action') == 'load':
+        time.sleep(slow['load'])
         return 200, head, json.dumps({'words': WORDS, 'watch': CLOUD, 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
+    if slow['bad']:
+        return 503, head, '{}'
     return 200, head, '{"ok":true}'
 
 
@@ -113,6 +117,32 @@ def main():
         t.js("document.querySelector('.toast button').click()")
         time.sleep(0.3)
         check('消したあとも元に戻せる', t.js("document.querySelectorAll('.word').length") == 2 and sent[-1][1]['p_action'] == 'restore')
+        # 読み直しの途中で消しても、古い一覧で戻らない
+        n = lambda: t.js("[...document.querySelectorAll('.word .w')].map((x) => x.textContent).join()")
+        for x in WORDS:
+            x.pop('gone', None)
+        slow['load'] = 1.2
+        t.js("futaShown()")
+        time.sleep(0.4)
+        t.js("document.querySelector('.word [aria-label=\"消す\"]').click()")
+        keep = WORDS.pop(0)
+        time.sleep(3.4)
+        check('読み込み中に消した物が、戻ってこない', 'give up' not in n(), n())
+        slow['load'] = 0
+        t.js("document.querySelector('.toast button').click()")
+        WORDS.insert(0, keep)
+        time.sleep(0.4)
+        check('そのあと元に戻しても、二重にならない', n().count('give up') == 1, n())
+        # 届かなかったら、見た目も戻す
+        slow['bad'] = True
+        t.js("document.querySelector('.word [aria-label=\"覚えた\"]').click()")
+        time.sleep(0.4)
+        check('「覚えた」が届かなければ、一覧に戻る', 'give up' in n(), n())
+        t.js("document.querySelector('.word [aria-label=\"消す\"]').click()")
+        time.sleep(0.4)
+        check('「消す」が届かなければ、一覧に戻る', 'give up' in n() and n().count('give up') == 1, n())
+        slow['bad'] = False
+        t.logs[:] = [x for x in t.logs if '503' not in x]
         t.js("const q = document.querySelector('.find input'); q.value = 'the bear'; q.dispatchEvent(new Event('input')); document.querySelector('.site.prime').click()")
         c = json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'open').pop())"))
         check('探す: 1つの欄から、選んだサービスで', c['body'] == {'service': 'prime', 'url': 'https://www.amazon.co.jp/s?i=instant-video&k=the%20bear'}, c)

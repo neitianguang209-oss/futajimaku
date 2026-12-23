@@ -43,12 +43,14 @@ final class Shell: UIViewController {
 
     // MARK: 向き
 
+    /// 字幕の画面が、いま目の前に出ているか(ホームの裏で開いただけのときは、向きを変えない)
+    private var wide: Bool { watching && atSite }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if !Service.phone { return .all }
-        return watching ? .landscape : .allButUpsideDown
+        return wide ? .landscape : .allButUpsideDown
     }
-    override var prefersStatusBarHidden: Bool { watching }
-    override var prefersHomeIndicatorAutoHidden: Bool { watching }
+    override var prefersStatusBarHidden: Bool { wide }
+    override var prefersHomeIndicatorAutoHidden: Bool { wide }
     override var preferredStatusBarStyle: UIStatusBarStyle { atSite ? .lightContent : .default }
 
     private func turn(_ want: UIInterfaceOrientationMask) {
@@ -62,6 +64,13 @@ final class Shell: UIViewController {
 
     // MARK: 並べ方
 
+    /// 上の空き。iPad の窓表示では、左上の窓ボタンの分も足す
+    var top: CGFloat {
+        let t = view.safeAreaInsets.top
+        if #available(iOS 26, *), !Service.phone { return max(t, view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top) }
+        return t
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let b = view.bounds
@@ -73,13 +82,14 @@ final class Shell: UIViewController {
         } else if b.width > b.height {
             // 横向き: 左の空き(カメラの穴のある所)に、たての帯を置く
             let w = max(s.left, 58)
-            rail.frame = CGRect(x: 0, y: 0, width: w, height: b.height)
+            let d = top - s.top
+            rail.frame = CGRect(x: 0, y: d, width: w, height: b.height - d)
             let right = view.window?.windowScene?.interfaceOrientation == .landscapeLeft ? s.right : 0
-            site.web.frame = CGRect(x: w, y: s.top, width: b.width - w - right, height: b.height - s.top)
+            site.web.frame = CGRect(x: w, y: top, width: b.width - w - right, height: b.height - top)
         } else {
             let h = 50 + max(s.bottom - 8, 0)
             rail.frame = CGRect(x: 0, y: b.height - h, width: b.width, height: h)
-            site.web.frame = CGRect(x: 0, y: s.top, width: b.width, height: b.height - h - s.top)
+            site.web.frame = CGRect(x: 0, y: top, width: b.width, height: b.height - h - top)
         }
         let f = site.web.frame
         bar.frame = CGRect(x: f.minX, y: f.minY, width: f.width, height: 2)
@@ -98,12 +108,15 @@ final class Shell: UIViewController {
     func open(_ s: Service, _ url: URL?) {
         if site?.service != s {
             site?.close()
+            watching = false // 前のサービスの分を持ち越さない
             let x = SiteView(s, self)
             site = x
             view.insertSubview(x.web, belowSubview: rail)
             x.go(url ?? s.home)
         } else if let url {
             site?.go(url)
+        } else if site?.stuck == true {
+            site?.again() // 前に開けなかったときは、もう一度開く
         }
         guard let site else { return }
         retry.isHidden = true
@@ -113,7 +126,7 @@ final class Shell: UIViewController {
         view.backgroundColor = .black
         site.web.setAllMediaPlaybackSuspended(false, completionHandler: nil)
         // パソコン用のページは、たて向きだと字が小さい。1回でも見たことのあるサービスは、はじめから横向きで開く
-        turn(s.desktop && Keep.shared.used(s) ? .landscape : .allButUpsideDown)
+        turn(watching || s.desktop && Keep.shared.used(s) ? .landscape : .allButUpsideDown)
         view.setNeedsLayout()
     }
 
@@ -150,6 +163,7 @@ final class Shell: UIViewController {
         if site?.service == s {
             site?.close()
             site = nil
+            watching = false
         }
         let store = WKWebsiteDataStore.default()
         let all = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -171,14 +185,15 @@ final class Shell: UIViewController {
 
     // MARK: サイトの画面からの知らせ
 
-    func watch(_ on: Bool) {
+    /// 字幕の画面が開いた・閉じた。next は、次の動画へ移ったが、そこでは字幕の画面が開かなかったとき(向きはそのまま)
+    func watch(_ on: Bool, next: Bool = false) {
         guard watching != on, let site else { return }
         watching = on
         site.still(on)
-        rail.isHidden = on
+        rail.isHidden = on || !atSite
         bar.isHidden = true
         if on { Keep.shared.use(site.service) } else { Sync.push() }
-        turn(on ? .landscape : site.service.desktop ? .allButUpsideDown : .portrait)
+        if atSite { turn(on ? .landscape : next || site.service.desktop ? .allButUpsideDown : .portrait) }
         view.setNeedsLayout()
     }
 

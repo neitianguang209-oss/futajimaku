@@ -11,6 +11,7 @@ final class SiteView: NSObject {
     private var falls: [Date] = []
     private var eye: NSKeyValueObservation?
     private var want: URL?
+    private var miss: URL? // 開けなかった住所。「もう一度ためす」は、ここを開く
 
     init(_ s: Service, _ shell: Shell) {
         service = s
@@ -52,8 +53,12 @@ final class SiteView: NSObject {
         u.addUserScript(WKUserScript(source: p.view, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     }
 
+    /// まだ何も出ていないか、開けなかった住所が残っている
+    var stuck: Bool { miss != nil || web.url == nil || web.url?.scheme == "about" }
+
     func go(_ url: URL) {
         want = url
+        miss = nil
         #if SELFTEST
         if let html = Demo.page(url) {
             web.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
@@ -64,7 +69,7 @@ final class SiteView: NSObject {
     }
 
     func again() {
-        if web.url == nil || web.url?.scheme == "about" { go(want ?? service.home) } else { web.reload() }
+        if stuck { go(miss ?? want ?? service.home) } else { web.reload() }
     }
 
     /// 字幕の画面を見ている間は、ページそのものが動かないようにする
@@ -84,7 +89,8 @@ final class SiteView: NSObject {
     private var frameNow: [String: Double] {
         let b = web.bounds
         let s = web.safeAreaInsets
-        return ["w": Double(b.width), "h": Double(b.height), "l": Double(s.left), "r": Double(s.right), "t": Double(s.top), "b": Double(s.bottom)]
+        let t = shell?.watching == true ? shell?.top ?? s.top : s.top
+        return ["w": Double(b.width), "h": Double(b.height), "l": Double(s.left), "r": Double(s.right), "t": Double(t), "b": Double(s.bottom)]
     }
 
     func sendFrame() {
@@ -130,7 +136,7 @@ extension SiteView: WKScriptMessageHandlerWithReply {
             if let n = b["name"] as? String, ["prefs", "picks"].contains(n), let v = b["value"] { Keep.shared.set(v, n) }
             replyHandler(true, nil)
         case "screen":
-            shell?.watch(b["on"] as? Bool ?? false)
+            shell?.watch(b["on"] as? Bool ?? false, next: b["next"] as? Bool ?? false)
             replyHandler(true, nil)
         case "buzz":
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -183,6 +189,7 @@ extension SiteView: WKNavigationDelegate {
     }
 
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+        miss = nil
         shell?.trouble(false)
         shell?.watch(false) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く
     }
@@ -193,6 +200,7 @@ extension SiteView: WKNavigationDelegate {
         let e = e as NSError
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain" { return } // こちらで止めたもの
+        miss = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? want
         shell?.trouble(true)
     }
 

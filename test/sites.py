@@ -207,9 +207,92 @@ def netflix_futsuu(b):
     c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
     time.sleep(0.5)
     c.check('次の話の字幕になっている', c.shown() == ['This is line 10 of story 2.', '2話の10行目です'], c.shown())
+    c.check('続けて見ている間は、画面を縮めたり回したりしない', c.f("JSON.stringify(__named('screen').map((x) => x.body.on))") == '[true,true]', c.f("JSON.stringify(__named('screen').map((x) => x.body))"))
+    c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.w')].pop().click()")
+    c.wait("FutaView.cur.ui.host.shadowRoot.querySelector('.card.on') ? 1 : 0", 3)
+    c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.card button')].find((x) => x.getAttribute('aria-label') === '保存').click()")
+    time.sleep(0.4)
+    x = json.loads(c.f("JSON.stringify((__named('cloud').map((x) => x.body).filter((x) => x.action === 'save')[0]) || {})"))
+    c.check('保存する表現に、ホームから場面へ戻るための印が付く', [x.get('service'), x.get('video')] == ['netflix', '81000002'] and x.get('url', '').startswith('https://www.netflix.com/watch/81000002'), x)
     c.f('FutaView.leave()')
     time.sleep(0.8)
+    c.check('閉じたことを知らせる', c.f("JSON.stringify(__named('screen').map((x) => x.body.on))") == '[true,true,false]', c.f("JSON.stringify(__named('screen').map((x) => x.body))"))
     c.check('戻ると、画面を閉じて、入る前のページへ', not c.st()['ui'] and c.page('location.pathname') == '/browse', c.page('location.href'))
+    return c
+
+
+def netflix_miowari(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001')
+    c.wait(READY)
+    c.f('FutaView.site.seek(545)')
+    c.wait('FutaView.site.video().currentTime > 544 ? 1 : 0')
+    time.sleep(0.6)
+    c.page('site.over(true)')
+    c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 3)
+    x = json.loads(c.f("JSON.stringify(__named('watch').map((x) => x.body).pop() || {})"))
+    c.check('見終わりの画面が出たら、最後まで見たことにする', x.get('t') == 590 and x.get('dur') == 590, x)
+    c.page('site.next(81000002)')
+    time.sleep(2)
+    x = json.loads(c.f("JSON.stringify(__named('watch').map((x) => [x.body.video, x.body.t]))"))
+    c.check('次の話へ移っても、見終わりのまま', [v for v in x if v[0] == '81000001'][-1] == ['81000001', 590], x)
+    return c
+
+
+def netflix_osoi_idou(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=slow')
+    c.wait(READY)
+    c.f('FutaView.cur.ui.seekTo ? 0 : FutaView.site.seek(31)')
+    c.wait('FutaView.site.video().currentTime > 30.5 ? 1 : 0')
+    time.sleep(0.5)
+    c.f("(() => { const b = [...FutaView.cur.ui.host.shadowRoot.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '次の文'); b.click(); setTimeout(() => b.click(), 250); })()")
+    time.sleep(2.2)
+    x = c.shown()
+    c.check('移動に時間がかかっても、2回押せば2つ先の文へ', x[0] == 'This is line 12 of story 1.', [x, c.page('JSON.stringify(calls.filter((x) => x[0] === "seek"))')])
+    return c
+
+
+def netflix_okureru_tsugi(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001')
+    c.wait(READY)
+    c.page("history.pushState({}, '', '/watch/81000002'); setTimeout(() => { const f = history.pushState; history.pushState = () => {}; site.next(81000002); history.pushState = f; }, 1200)")
+    time.sleep(5)
+    c.wait(READY)
+    c.f('FutaView.site.seek(31)')
+    time.sleep(1.2)
+    c.check('住所だけ先に変わっても、前の話の字幕を出さない', c.shown() == ['This is line 10 of story 2.', '2話の10行目です'], c.shown())
+    return c
+
+
+def netflix_muki(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001')
+    c.wait(READY)
+    z = lambda: float(c.f("FutaView.cur.ui.host.style.getPropertyValue('--z') || 0"))
+    c.t.size(980, 2131)
+    c.f('FutaView.frame({ w: 402, h: 874, l: 0, r: 0, t: 62, b: 34 })')
+    time.sleep(0.5)
+    c.check('たて向き: 縮めて表示されるぶん、ボタンを大きく作る', abs(z() - 980 / 402) < 0.01, z())
+    # 回した直後は、窓の幅が一瞬おかしな値になる(iPhone で実際に起きた)
+    c.t.size(2130, 980)
+    c.f('FutaView.frame({ w: 874, h: 402, l: 62, r: 62, t: 0, b: 21 })')
+    time.sleep(0.1)
+    c.t.size(980, 451)
+    time.sleep(0.8)
+    c.check('横に回したあと、大きさが合い直す', abs(z() - 980 / 874) < 0.01, z())
+    x = json.loads(c.f("(() => { const r = FutaView.cur.ui.host.shadowRoot.querySelector('.again').getBoundingClientRect(); return JSON.stringify([r.left, r.bottom, r.width]); })()"))
+    c.check('「もう一度」は、画面の中のちょうどよい大きさ', 0 < x[0] < 140 and x[1] < 451 and 50 < x[2] * 874 / 980 < 70, x)
+    return c
+
+
+def netflix_denpa(b):
+    fails['nflxvideo'] = 503
+    try:
+        c = Case(b, 'https://www.netflix.com/watch/81000001')
+        c.wait('FutaView.cur && FutaView.cur.ui ? 1 : 0')
+        time.sleep(4)
+        c.check('電波が無い間は、字幕が無いだけ', c.st()['ui'] and not c.st()['a'], c.st())
+    finally:
+        fails.clear()
+    c.check('電波が戻れば、自分で取り直す', c.wait(READY, 20), c.st())
     return c
 
 

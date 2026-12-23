@@ -113,6 +113,13 @@ NOTE これは読まない
   eq('sfx ja', C.noSfx('（太郎）行こう\n（笑い声）', 'ja'), '行こう');
   eq('sfx 音符だけ', C.noSfx('♪♪', 'en'), '');
   eq('歌は残す', C.noSfx('♪ Let it go ♪', 'en'), '♪ Let it go ♪');
+  eq('2行にまたがる説明', C.noSfx('[soft music\nplaying] Hello.', 'en'), 'Hello.');
+  eq('行の頭の説明', C.noSfx('- (sighs) Fine.\n- Good.', 'en'), '- Fine.\n- Good.');
+  eq('話の中身の( )は残す', C.noSfx('It takes two (or three) days.', 'en'), 'It takes two (or three) days.');
+  eq('時刻は、名前とまちがえない', C.noSfx("IT'S 10:30", 'en'), "IT'S 10:30");
+  eq('名前と様子', C.noSfx('JOHN (on phone): Hi.', 'en'), 'Hi.');
+  const beep = C.wordsToCues(C.parseJson3({ events: [{ tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'what' }, { utf8: ' the', tOffsetMs: 200 }, { utf8: ' [ __ ]', tOffsetMs: 400 }, { utf8: ' is', tOffsetMs: 600 }, { utf8: ' that?', tOffsetMs: 800 }] }] }).words, 'en');
+  eq('自動字幕の伏せ字で、文が切れない', beep.map((c) => c.t), ['what the ___ is that?']);
 
   // --- 組にする ---
   const A = [
@@ -148,6 +155,12 @@ NOTE これは読まない
   eq('相手なし', S(20.5), ['a5', '']);
   eq('何もない', S(10.5), ['', '']);
 
+  // 英語が次の1枚に変わっても、日本語はまだ前のセリフのまま、という所(区切りのずれ)
+  const A2 = [{ s: 1, e: 3, t: 'x1' }, { s: 3.1, e: 8, t: 'x2' }];
+  const B2 = [{ s: 1, e: 3.5, t: 'y1' }, { s: 3.6, e: 5.5, t: 'y2' }, { s: 5.6, e: 8, t: 'y3' }];
+  const L2 = C.pair(A2, B2);
+  eq('となりのセリフの日本語が残っているとき', [3.2, 3.55, 4, 6].map((t) => C.show(A2, B2, L2, t).b.map((j) => B2[j].t).join()), ['y2', 'y2', 'y2', 'y3']);
+
   // --- くり返し ---
   const U = C.units([
     { s: 1, e: 3, t: 'I think that we should' },
@@ -158,6 +171,8 @@ NOTE これは読まない
     { s: 12, e: 13, t: '- Yes.\n- No.' },
   ], 'en');
   eq('文の単位', U.map((u) => [u.i, u.j]), [[0, 1], [2, 2], [3, 4], [5, 5]]);
+  eq('句読点の無い自動字幕は、1枚が1つ', C.units(Array.from({ length: 10 }, (_, i) => ({ s: i * 2, e: i * 2 + 1.9, t: 'and then we go ' + i })), 'en').length, 10);
+  eq('韓国語は、句読点が無くても1枚が1つ', C.units([{ s: 1, e: 2, t: '가자' }, { s: 2.1, e: 3, t: '그래' }], 'ko').length, 2);
   eq('もう一度(途中)', C.backTo(U, 4, true).i, 0);
   eq('もう一度(頭で続けて)', C.backTo(U, 5.4, true).i, 0);
   eq('もう一度(すき間)', C.backTo(U, 7, false).i, 2);

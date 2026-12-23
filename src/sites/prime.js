@@ -8,6 +8,7 @@
     // 部品の名前は、古い画面ではクラス、新しい画面では id に付いている
     const part = (...n) => n.map((x) => '.' + SDK + x + ',#' + SDK + x).join(',');
     const CAPS = 'atvwebplayersdk_html5_previous_captions';
+    const BOX = '.' + SDK + 'player-container[aria-label="Web Player"] > div'; // 新しい画面では、1つめが操作部の包み、2つめがあれば確認やエラーの窓
 
     const res = new Map(); // 作品の番号 → 字幕の一覧・長さ・音声
     let ready = new Map();
@@ -28,14 +29,24 @@
     let asked = new Set();
     let gone = 0;
 
-    // 字幕が切ってあると、ずれを割り出せない。はじめての人だけ、英語字幕を出した状態から始める
-    try {
-      if (!localStorage.getItem(CAPS)) localStorage.setItem(CAPS, JSON.stringify({ language: 'en', type: 'Subtitle', subtype: 'Dialog' }));
-    } catch (e) {}
+    const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
+    // サイトの字幕が出ていないと、ずれを割り出せない。はじめは英語。その言葉の字幕が無い作品では、ある言葉に替えておく。サイトが出す言葉を返す
+    function caps(list) {
+      try {
+        const c = JSON.parse(localStorage.getItem(CAPS) || 'null');
+        const has = (l) => list.find((t) => lang0(t.lang) === l);
+        if (c && (!list.length || has(lang0(c.language)))) return lang0(c.language);
+        const t = has('en') || has('ja') || list[0];
+        localStorage.setItem(CAPS, JSON.stringify({ language: t ? t.lang : 'en', type: 'Subtitle', subtype: 'Dialog' }));
+        return lang0(t && t.lang);
+      } catch (e) {}
+    }
+    caps([]);
 
     L.hear((m) => {
       if (m.k !== 'subs' || !Array.isArray(m.list)) return;
       if (m.len && m.len < 300000) return; // 予告編
+      caps(m.list);
       const o = res.get(m.id);
       res.delete(m.id);
       res.set(m.id, o && !m.list.length ? { ...m, list: o.list } : m);
@@ -117,7 +128,7 @@
           return;
         }
       }
-      if (k === lastText) return;
+      if (k === lastText || (!c && lastText === null)) return;
       if (moved(v) > 20) far = true;
       // 見はじめたときにもう出ていた文は、いつ始まったのか分からないので、時刻合わせには使わない
       const first = lastText === null;
@@ -198,6 +209,12 @@
         asked.add(key);
         L.later('again', 15000, key).catch((e) => (L.why = String(e.message)));
       }
+      if (now.r && !sure && !near(f.v, now.r)) {
+        // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
+        const l = caps(now.r.list);
+        if (l !== now.eye) now.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch(() => {}));
+        now.eye = l;
+      }
       look();
       if (moved(f.v) > 20) far = true;
       if (ad()) {
@@ -249,18 +266,24 @@
       const hit = mine || xs.find((a) => lang && a.lang.toLowerCase().split('-')[0] === lang.toLowerCase().split('-')[0]) || xs.find((a) => now && a.id === now.r.def);
       return xs.map((a) => ({ ...a, on: a === hit }));
     };
+    // 新しい画面の操作部は、動きがあったときだけ部品がある。動いたことにして出してもらう
+    const wake = () => [1, 2].forEach((n) => q(BOX) && q(BOX).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: n })));
+    const hit = (...n) => press(q(part(...n)));
     async function setAudio(a) {
       const opt = () => qa(part('audiotrackoption-container', 'audiotrackoption-text') + ',#' + SDK + 'audio-menu [role^="menuitem"],#' + SDK + 'audio-menu label').find((e) => text(e).startsWith(a.label));
-      if (!opt()) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+      if (!opt() && !hit('audio-button', 'subtitleaudiomenu-button')) {
+        // 新しい画面では、声は「設定」の中にある
+        wake();
+        if (await until(() => hit('settings-button'), 1500, 50)) await until(() => hit('audio-button'), 1500, 50);
+      }
       const e = await until(opt, 2500);
       const ok = e ? press(e) : false;
       setTimeout(() => {
-        if (seen(q(part('audio-menu', 'subtitleandaudiomenu-container')))) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+        if (seen(q(part('audio-menu', 'subtitleandaudiomenu-container')))) press(q(part('settings-button')) || q(part('audio-button', 'subtitleaudiomenu-button')));
       }, 400);
       return ok;
     }
 
-    const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
     let page = null;
     return {
       key: 'prime',
@@ -270,7 +293,7 @@
       video: () => (now ? now.v : null),
       step,
       ad,
-      modal: () => qa(part('are-you-still-watching-modal', 'pin-modal')).some(seen),
+      modal: () => qa(part('are-you-still-watching-modal', 'pin-modal') + ',' + BOX + ' + div h2').some(seen),
       error() {
         const e = qa(part('video-unavailable-error', 'player-stuck-streaming-delay-error', 'player-stuck-network-issue-error')).find(seen);
         if (!e) return null;
@@ -283,7 +306,8 @@
       reset() {
         page = null;
       },
-      auto: () => (now ? true : null),
+      // 生中継(長さが決まっておらず、字幕の一覧も無い)は、ふつうに見てもらう
+      auto: () => (now ? !!now.r || now.v.duration !== Infinity : null),
       // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
       orig() {
         const xs = audioNow();
@@ -339,19 +363,20 @@
       extra() {
         const out = [];
         const add = (e, label) => e && seen(e) && !out.some((x) => x.label === label) && out.push({ label, run: () => press(e) });
-        const s = q(part('skipelement-button'));
+        const s = q(part('skipelement-button')) || qa(BOX + ' button').find((e) => seen(e) && /^skip (intro|recap)$|(イントロ|オープニング|あらすじ).*スキップ/i.test(text(e)));
         add(s, /あらすじ|recap/i.test(text(s)) ? 'あらすじを飛ばす' : 'イントロを飛ばす');
         add(q(part('nextupcard-button', 'next-up-button')), '次の話へ');
         add(q(part('watch-credits-button')), 'クレジットを見る');
         return out;
       },
       leave() {
-        return press(q(part('close-player-button', 'playerclose-button') + ',.' + SDK + 'closebutton-wrapper button')) ? 'done' : 'back';
+        const shut = () => press(q(part('close-player-button', 'playerclose-button') + ',.' + SDK + 'closebutton-wrapper button'));
+        return shut() || (wake(), shut()) ? 'done' : 'back';
       },
       diag() {
         const v = now && now.v;
         const r = now && now.r;
-        return { 作品: now && now.key, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
+        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
       },
     };
   };

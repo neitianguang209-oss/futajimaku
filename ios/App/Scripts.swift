@@ -62,23 +62,25 @@ final class Scripts {
         return d
     }
 
-    /// 新しい版があれば取り込む(次にページを開いたときから効く)
-    func refresh(force: Bool = false) async {
-        if busy || (!force && Date().timeIntervalSince(last) < 900) { return }
+    /// 新しい版があれば取り込む(次にページを開いたときから効く)。返すのは、いちばん新しい中身だと確かめられたか
+    @discardableResult
+    func refresh(force: Bool = false) async -> Bool {
+        if busy || (!force && Date().timeIntervalSince(last) < 900) { return false }
         busy = true
         defer { busy = false }
-        guard let d = await fetch("manifest.json", String(Int(Date().timeIntervalSince1970 / 60))), let m = try? JSONDecoder().decode(Manifest.self, from: d) else { return }
+        guard let d = await fetch("manifest.json", String(Int(Date().timeIntervalSince1970 / 60))), let m = try? JSONDecoder().decode(Manifest.self, from: d) else { return false }
         last = Date()
-        guard m.need <= Scripts.level, m.ver > pack.ver else { return }
+        guard m.need <= Scripts.level, m.ver > pack.ver else { return m.need <= Scripts.level }
         var got: [String: Data] = [:]
         for n in Scripts.names { got[n] = await fetch(n, m.ver) }
         guard let p = Scripts.make(m, got) else {
             last = .distantPast // 配信のすき間で古い中身が返ったとき。次にまた試す
-            return
+            return false
         }
         pack = p
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (n, x) in got { try? x.write(to: dir.appendingPathComponent(n), options: .atomic) }
         try? d.write(to: dir.appendingPathComponent("manifest.json"), options: .atomic)
+        return true
     }
 }

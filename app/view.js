@@ -62,13 +62,13 @@
       // 字幕ファイルを取る。ふつうに取れないときだけ、アプリに頼む
       async text(url, opt) {
         try {
-          const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...opt });
+          const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000), ...opt });
           if (!r.ok) throw Object.assign(new Error('通信 ' + r.status), { status: r.status });
           return await r.text();
         } catch (e) {
           if (e.status && e.status < 500) throw e;
           const t = await native('get', { url }).catch(() => null);
-          if (typeof t !== 'string') throw e;
+          if (typeof t !== 'string') throw Object.assign(e, { net: true });
           return t;
         }
       },
@@ -290,7 +290,7 @@
       const words = [];
       for (const e of ev) {
         for (const g of e.segs) {
-          const t = (g.utf8 || '').replace(/\s+/g, ' ');
+          const t = (g.utf8 || '').replace(/\s+/g, ' ').replace(/\[ ?_+ ?\]/g, '___'); // 伏せ字は、音の説明ではなく文の中の1語
           if (t.trim()) words.push({ s: (e.tStartMs + (g.tOffsetMs || 0)) / 1000, t: t.trim(), sp: /^\s/.test(g.utf8) || !g.tOffsetMs, e: (e.tStartMs + (e.dDurationMs || 4000)) / 1000 });
         }
       }
@@ -386,10 +386,11 @@
   // 耳の不自由な人向けの説明([door opens]・(笑い声)・JOHN: など)を外す。セリフが残らなければ空
   function noSfx(t, lang) {
     const cjk = CJK.test(lang || '');
-    const ls = t.split('\n').map((l) => {
-      let x = l.replace(/\[[^\]]*\]/g, '').replace(/［[^］]*］/g, '');
-      x = x.replace(cjk ? /[（(][^）)]*[）)]/g : /\([^)]*\)/g, '');
-      if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:\s*/, '$1');
+    // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・文の終わりのあと・名前のあとにあるものだけ
+    t = t.replace(/\[[^\]]*\]|［[^］]*］/g, '');
+    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\([^)]*\)|(?<=[.?!…♪"”]\s*)\([^)]*\)$|\([^)]*\)(?=:)/gm, '$1');
+    const ls = t.split('\n').map((x) => {
+      if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:(?!\d)\s*/, '$1');
       x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
       return /^[-–—−－‐♪♫#\s:.…]*$/.test(x) ? '' : x;
     });
@@ -478,9 +479,9 @@
       const c = [...new Set(b.flatMap((j) => link.ba[j]))];
       a = c.length > 1 ? [c.reduce((p, q) => (Math.abs(mid(A[q]) - t) < Math.abs(mid(A[p]) - t) ? q : p))] : c;
     } else if (a.length === 1 && b.length === 1 && link.ab[a[0]].length && !link.ab[a[0]].includes(b[0])) {
-      // 次のセリフの日本語がひと足先に出ている(英語はまだ前のセリフ)ときは、英語に合わせる
-      const c = link.ab[a[0]];
-      if (A[a[0]].e - t < 0.7 || t - A[a[0]].s < 0.7) b = [c[c.length - 1]];
+      // 区切りのずれで、となりのセリフの日本語が出ているあいだは、英語の相手のうち、いまにいちばん近い1枚にする
+      const far = (j) => Math.max(B[j].s - t, t - B[j].e);
+      b = [link.ab[a[0]].reduce((p, q) => (far(q) < far(p) ? q : p))];
     }
     return { a, b };
   }
@@ -492,7 +493,8 @@
   function units(cues, lang) {
     const out = [];
     let u = null;
-    const cjk = CJK.test(lang || '');
+    // 句点を付けない字幕(日本語・韓国語や、句読点の無い自動字幕)は、1枚を1つの文とみなす
+    const solo = /^(ja|zh|yue|ko)/.test(lang || '') || (cues.length > 8 && cues.filter((c) => END.test(c.t)).length < cues.length * 0.2);
     cues.forEach((c, i) => {
       const n = cues[i + 1];
       if (!u) u = { i, j: i, s: c.s, e: c.e };
@@ -501,7 +503,7 @@
         u.e = Math.max(u.e, c.e);
       }
       const last = c.t.split(/\s+/).pop() || '';
-      const done = cjk || c.sfx || (END.test(c.t) && !ABBR.test(last)) || DASH.test(c.t);
+      const done = solo || c.sfx || (END.test(c.t) && !ABBR.test(last)) || DASH.test(c.t);
       const far = !n || n.s - c.e > 0.8 || n.e - u.s > 11 || DASH.test(n.t);
       if (done || far) {
         out.push(u);
@@ -731,14 +733,15 @@
   color: #fff; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 :host(.on) { display: block; }
-@media (orientation: portrait) { :host { --fs: min(4.9vw, 3vh); } }
-* { box-sizing: border-box; }
+@media (orientation: portrait) { :host { --fs: min(4.9vw, 2.75vh); } }
+/* 2回押しで拡大しない指定。この箱(shadow)の中には外側の指定が届かないので、全部の部品に付ける */
+* { box-sizing: border-box; touch-action: manipulation; }
 button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
 svg .l { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 svg .f { fill: currentColor; }
-.touch { position: absolute; inset: 0; }
+.touch { position: absolute; inset: 0; touch-action: none; }
 
 /* 字幕 */
 .subs { position: absolute; left: calc(var(--l) + 8px); right: calc(var(--r) + 8px); bottom: calc(var(--b) + var(--lift, 0px)); display: flex; flex-direction: column; align-items: center; gap: .18em;
@@ -788,7 +791,7 @@ svg .f { fill: currentColor; }
 .seg { display: flex; flex: none; border-radius: 11px; background: rgba(40,40,40,.72); padding: 3px; }
 .seg button { font-size: 13px; font-weight: 700; padding: 0 12px; height: 34px; display: flex; align-items: center; border-radius: 8px; color: rgba(255,255,255,.82); }
 .seg button.on { background: #fff; color: #111; }
-.mid { top: 42%; transform: translateY(-50%); left: 0; right: 0; justify-content: center; gap: clamp(26px, 7vw, 74px); }
+.mid { top: calc(42% - (var(--k) - 1) * 32%); transform: translateY(-50%); left: 0; right: 0; justify-content: center; gap: clamp(26px, 7vw, 74px); }
 .mid button { width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
 .mid .big { width: 72px; height: 72px; }
 .mid button:active { background: rgba(255,255,255,.26); }
@@ -830,7 +833,7 @@ svg .f { fill: currentColor; }
 .set .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: rgba(255,255,255,.12); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
 .set .opts button.on { background: #fff; color: #111; font-weight: 700; }
 .set p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: .62; }
-.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
 .row div { font-size: 15px; font-weight: 600; line-height: 1.4; }
 .row div + div { font-size: 13px; font-weight: 500; opacity: .72; margin-top: 2px; }
 .row.now { background: rgba(255,192,77,.2); }
@@ -848,7 +851,7 @@ svg .f { fill: currentColor; }
   .mid { top: 50%; }
   .subs, .bars .subs { top: calc(50% + 29vw); bottom: auto; }
   .side { bottom: calc(var(--b) + 66px); }
-  .extra { top: auto; bottom: calc(var(--b) + 74px); }
+  .extra { top: auto; bottom: calc(var(--b) + 74px); right: calc(var(--r) + 66px); }
   .top { flex-wrap: wrap; row-gap: 2px; }
   .top .name { flex: 1 1 140px; }
   .top .seg { order: 9; margin: 0 auto; }
@@ -1080,14 +1083,26 @@ svg .f { fill: currentColor; }
     }
 
     /* ----- 画面をさわる ----- */
+    // iPhone は、2回つづけて押すのを「拡大」とみなして click を届けないことがあるので、指の上げ下げを直接見て数える
+    let zoom = 1; // 1ポイントが、ページの中で何 px か
     let last = { t: 0, x: 0 };
+    let down = null;
     let single = 0;
-    touch.addEventListener('click', (e) => {
+    touch.addEventListener('pointerdown', (e) => (down = e.isPrimary ? { id: e.pointerId, t: e.timeStamp, x: e.clientX, y: e.clientY } : null));
+    touch.addEventListener('pointercancel', () => (down = null));
+    touch.addEventListener('pointerup', (e) => {
+      const d = down;
+      down = null;
+      // なぞった・長く押した・指が2本のときは、押したことにしない
+      if (d && d.id === e.pointerId && e.timeStamp - d.t < 600 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 18 * zoom) tap(e);
+    });
+    function tap(e) {
       if (panel.classList.contains('on')) return closePanel();
       if (card.classList.contains('on')) return closeWord(true);
-      const now = performance.now();
-      const x = e.clientX / window.innerWidth;
-      if (now - last.t < 320 && Math.abs(e.clientX - last.x) < 70) {
+      const now = e.timeStamp;
+      const w = touch.getBoundingClientRect();
+      const x = (e.clientX - w.left) / w.width;
+      if (now - last.t < 340 && Math.abs(e.clientX - last.x) < 80 * zoom) {
         clearTimeout(single);
         last = { t: now, x: e.clientX };
         if (x < 0.38) {
@@ -1101,8 +1116,8 @@ svg .f { fill: currentColor; }
       }
       last = { t: now, x: e.clientX };
       clearTimeout(single);
-      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 250);
-    });
+      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 260);
+    }
 
     /* ----- 位置の棒 ----- */
     let drag = null;
@@ -1150,6 +1165,8 @@ svg .f { fill: currentColor; }
     let shown = '';
     let cur = { a: [], b: [] };
     let peeked = -1; // 日本語を開いてある、上の段の番号
+    let seen = []; // そのとき開いた、下の段の番号。1つの訳が英語2枚にまたがるときは、英語が次の1枚になっても開いておく
+    const opened = () => peeked !== -1 && (cur.a.includes(peeked) || cur.b.some((j) => seen.includes(j)));
     let hold = null; // 消えた直前の文を、少しのあいだ出し直す { a, b, until }
     function tick() {
       if (!on) return;
@@ -1178,7 +1195,7 @@ svg .f { fill: currentColor; }
     let ticks = 0;
 
     function paint() {
-      const open = P.mode !== 'a' || !A.length || (cur.a.length && cur.a.includes(peeked)) || (!cur.a.length && cur.b.length && peeked === -2 - cur.b[0]);
+      const open = P.mode !== 'a' || !A.length || opened();
       const key = cur.a.join() + '|' + cur.b.join() + '|' + P.mode + '|' + open + '|' + (hold ? 1 : 0);
       if (key === shown) return;
       shown = key;
@@ -1188,6 +1205,7 @@ svg .f { fill: currentColor; }
       line(lb, showB ? cur.b : [], B, info.b && info.b.lang, false);
       hid.style.display = !open && cur.b.length ? '' : 'none';
       subs.classList.toggle('just', !!hold);
+      if (sel) mark();
     }
     // 1段ぶんの字を並べる。上の段は、語ごとに押せるようにする
     let words = [];
@@ -1221,12 +1239,13 @@ svg .f { fill: currentColor; }
       wake();
       if (P.mode !== 'a') return;
       if (cur.a.length || cur.b.length) {
-        const k = cur.a.length ? cur.a[0] : -2 - cur.b[0];
-        peeked = peeked === k ? -1 : k;
+        peeked = opened() ? -1 : cur.a.length ? cur.a[0] : -2;
+        seen = cur.b;
       } else {
         const i = C.lower(A, ad.time() + 0.01) - 1;
         if (i < 0) return;
         peeked = i;
+        seen = link.ab[i];
         hold = { a: [i], b: link.ab[i], until: performance.now() + 2600 };
         cur = hold;
       }
@@ -1257,8 +1276,13 @@ svg .f { fill: currentColor; }
         }
       }
       sel = { i: w.i, from, to, was };
-      words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= from && x.n <= to));
+      mark();
       openWord(words.slice(from, to + 1).map((x) => x.t).join(''));
+    }
+    // 選んだ語に色を付け、カードを字幕に合わせる
+    function mark() {
+      words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= sel.from && x.n <= sel.to));
+      placeCard();
     }
     async function openWord(text) {
       const my = ++seq;
@@ -1267,7 +1291,8 @@ svg .f { fill: currentColor; }
       const ja = jaOf(u);
       const item = { word: text, lang, line: textOf(u), ja, mean: '', note: '', t: u.s, ...ad.title() };
       const h = el('h3', '', text);
-      const star = button('ib', '保存', () => toggleSave(item, star), icon('star'));
+      let job = null; // ☆ を押した保存
+      const star = button('ib', '保存', () => (job = toggleSave(item, star)), icon('star'));
       const quick = el('p', 'wait', '…');
       const here = el('p', 'h wait', '考えています…');
       const kids = [el('div', 'hd', h, button('ib', '発音を聞く', () => speak(text, info.a && info.a.lang), icon('sound')), env.native && env.has && env.has('book') ? button('ib', '辞書', () => env.native('book', { word: text }), icon('book')) : null, star, button('ib', '閉じる', () => closeWord(true), icon('close'))), quick];
@@ -1291,12 +1316,13 @@ svg .f { fill: currentColor; }
       if (!env.explain) return;
       try {
         const r = await env.explain({ word: text, line: item.line, ja, lang, title: item.title || '', before: A.slice(Math.max(0, sel.i - 3), sel.i).map((x) => x.t), after: A.slice(sel.i + 1, sel.i + 2).map((x) => x.t) });
-        if (my !== seq) return;
-        here.className = 'h';
-        here.replaceChildren(el('span', '', r.word && r.word.toLowerCase() !== text.toLowerCase() ? el('b', '', r.word + '　') : null, r.mean || '', r.note ? el('span', 'q', '\u3000' + r.note) : null));
         item.here = r.mean;
         item.note = r.note || '';
         if (r.word) item.base = r.word;
+        if (job) job.then(() => item.id && env.save(item)).catch(() => {}); // 説明より先に ☆ を押していたら、意味を足す
+        if (my !== seq) return;
+        here.className = 'h';
+        here.replaceChildren(el('span', '', r.word && r.word.toLowerCase() !== text.toLowerCase() ? el('b', '', r.word + '　') : null, r.mean || '', r.note ? el('span', 'q', '\u3000' + r.note) : null));
       } catch (e) {
         if (my !== seq) return;
         if (e && e.quiet) here.remove();
@@ -1368,6 +1394,7 @@ svg .f { fill: currentColor; }
 
     /* ----- 設定と一覧 ----- */
     let listRows = null;
+    let roam = false; // 本人が一覧を動かしたら、追いかけるのをやめる
     function openPanel(title, body) {
       closeWord(false);
       panel.replaceChildren(el('div', 'ph', el('span', '', title), button('ib', '閉じる', closePanel, icon('close'))), body);
@@ -1445,9 +1472,12 @@ svg .f { fill: currentColor; }
     function openList() {
       const body = el('div', 'body');
       if (!us.length) body.append(el('p', '', '字幕がまだありません'));
+      roam = false;
+      for (const n of ['touchmove', 'wheel']) body.addEventListener(n, () => (roam = true), { passive: true });
       listRows = us.map((u) => {
         const ja = P.mode !== 'a' && jaOf(u);
         const b = button('row', '', () => {
+          roam = false;
           endLoop();
           ad.seek(Math.max(0, u.s - 0.1));
           ad.play();
@@ -1470,6 +1500,7 @@ svg .f { fill: currentColor; }
       const r = listRows[k];
       if (!r) return;
       r.classList.add('now');
+      if (roam) return;
       const box = r.parentNode;
       const want = r.offsetTop - box.offsetTop - box.clientHeight * 0.36;
       box.scrollTo({ top: want, behavior: jump ? 'auto' : 'smooth' });
@@ -1543,7 +1574,8 @@ svg .f { fill: currentColor; }
       for (const c of tr.cues) {
         if (P.sfx && c.sfx) continue;
         let t = c.t;
-        if (P.sfx && tr.sfx !== false) t = C.noSfx(t, tr.lang);
+        // 自動の訳は本文の( )を残し、[音楽] のような音の説明だけを外す
+        if (P.sfx) t = tr.sfx === false ? t.replace(/[[［][^\]］]*[\]］]\s*/g, '').trim() : C.noSfx(t, tr.lang);
         if (!t) continue;
         out.push({ ...c, t: C.flow(t, tr.lang) });
       }
@@ -1577,6 +1609,7 @@ svg .f { fill: currentColor; }
         late = null;
         info = { ...info, b };
         const had = B.length;
+        seen = []; // 番号が変わるので忘れる
         B = clean(b);
         link = C.pair(A, B);
         hold = null;
@@ -1586,9 +1619,10 @@ svg .f { fill: currentColor; }
       },
       // 画面の切り欠き(l r t b、ポイント)と、ページの縮み(z)に合わせる
       fit(g) {
-        const z = g.z || 1;
+        const z = (zoom = g.z || 1);
         host.style.setProperty('--z', z);
         for (const k of ['l', 'r', 't', 'b']) host.style.setProperty('--s' + k, Math.round((g[k] || 0) * z) + 'px');
+        if (sel) placeCard();
       },
       setInfo(more) {
         info = { ...info, ...more };
@@ -1712,7 +1746,7 @@ svg .f { fill: currentColor; }
         L.ask('capBack');
       }
       if (r === 'x') throw new Error('動画が変わりました');
-      if (!r) throw new Error('YouTube から字幕を受け取れませんでした');
+      if (!r) throw Object.assign(new Error('YouTube から字幕を受け取れませんでした'), { net: true });
       return r;
     }
 
@@ -1739,6 +1773,7 @@ svg .f { fill: currentColor; }
               text = await L.text(u.href, { credentials: 'include', referrerPolicy: undefined });
               break;
             } catch (e) {
+              if (e.net) used--; // 届かなかった頼みは、数に入れない
               if (e.status !== 429) throw e;
             }
           }
@@ -1861,6 +1896,7 @@ svg .f { fill: currentColor; }
     let audios = null;
     let name = null;
     let line = Promise.resolve(); // 読み込みの頼みごとは1つずつ
+    let was = ''; // 前に見ていた作品
 
     const id = () => (/^\/watch\/(\d+)/.exec(location.pathname) || [])[1] || '';
     const movie = () => (st && st.id) || id();
@@ -1897,6 +1933,13 @@ svg .f { fill: currentColor; }
       if (Math.abs(d - off) > 0.35) off = Math.abs(d) < 0.35 ? 0 : d;
     }
 
+    // いま電波が届いているか。届いていなければ、あとで取り直してもらう
+    const alive = () =>
+      fetch('/favicon.ico', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
+        if (!ok) throw Object.assign(new Error('電波が届いていません'), { net: true });
+        return true;
+      });
+
     // その字幕の住所をもらう。まだ無ければ、だんだん強い頼み方に変えていく
     async function files(t) {
       const m = movie();
@@ -1914,6 +1957,8 @@ svg .f { fill: currentColor; }
       await L.later('load', 12000, t.tid).catch((e) => (L.why = String(e.message)));
       if (await until(look, 2500, 250)) return have();
       if (movie() !== m) throw new Error('作品が変わりました');
+      // 電波が切れているときに 2) をすると、Netflix は再生ごとエラーで閉じ、4) は「つながりません」で止まる
+      await alive();
       // 2) 画面の字幕をいったん切り替えて読み込ませ、すぐ戻す
       if (L.ask('swap', t.tid)) {
         const ok = await until(look, 8000, 250);
@@ -1924,6 +1969,7 @@ svg .f { fill: currentColor; }
       pull(true);
       if (have()) return have();
       // 4) はじめから全部の言葉をもらう形で、1回だけ開き直す
+      await alive();
       let once = true;
       try {
         once = !sessionStorage.getItem(RETRY + m);
@@ -1937,8 +1983,7 @@ svg .f { fill: currentColor; }
       }
       throw new Error('Netflix から字幕を受け取れませんでした');
     }
-    async function read(t) {
-      const f = await files(t);
+    async function read(t, f) {
       const names = Object.keys(f).sort((a, b) => (ORDER.indexOf(a) + 1 || 9) - (ORDER.indexOf(b) + 1 || 9));
       let best = null;
       let err;
@@ -1958,7 +2003,8 @@ svg .f { fill: currentColor; }
     function get(t) {
       const k = movie() + '\t' + t.tid;
       if (!ready.has(k)) {
-        const p = (line = line.catch(() => {}).then(() => read(t)));
+        line = line.catch(() => {}).then(() => files(t));
+        const p = line.then((f) => read(t, f));
         ready.set(k, p);
         p.catch(() => ready.delete(k));
       }
@@ -2001,6 +2047,8 @@ svg .f { fill: currentColor; }
       css: '.player-timedtext{visibility:hidden!important;opacity:0!important}',
       stage: () => null,
       reset() {
+        was = st ? st.id : '';
+        line = Promise.resolve();
         st = null;
         at = 0;
         off = 0;
@@ -2008,7 +2056,8 @@ svg .f { fill: currentColor; }
         name = null;
         ready = new Map();
       },
-      auto: () => (st && st.id ? true : null),
+      // 住所だけ先に次の話へ変わり、前の話のプレーヤーがまだ残っているあいだは待つ
+      auto: () => (st && st.id && (st.id === id() || st.id !== was) ? true : null),
       orig() {
         const xs = audioNow().filter((a) => !a.assist);
         const o = xs.find((a) => a.orig) || xs.find((a) => a.on);
@@ -2063,7 +2112,7 @@ svg .f { fill: currentColor; }
       diag() {
         const x = lists.get(movie());
         const xs = x ? [...x.list.values()] : [];
-        return { プレーヤー: st ? st.sid : 'なし', 作品: movie(), 一覧: xs.length + '本', 住所あり: xs.filter((t) => Object.keys(t.files).length).map((t) => t.lang + (t.cc ? '(CC)' : '')).join(' '), ずれ: off.toFixed(2) + '秒', 音声: st && st.audio };
+        return { プレーヤー: st ? st.sid : 'なし', 作品: !!movie(), 一覧: xs.length + '本', 住所あり: xs.filter((t) => Object.keys(t.files).length).map((t) => t.lang + (t.cc ? '(CC)' : '')).join(' '), ずれ: off.toFixed(2) + '秒', 音声: st && st.audio };
       },
     };
   };
@@ -2079,6 +2128,7 @@ svg .f { fill: currentColor; }
     // 部品の名前は、古い画面ではクラス、新しい画面では id に付いている
     const part = (...n) => n.map((x) => '.' + SDK + x + ',#' + SDK + x).join(',');
     const CAPS = 'atvwebplayersdk_html5_previous_captions';
+    const BOX = '.' + SDK + 'player-container[aria-label="Web Player"] > div'; // 新しい画面では、1つめが操作部の包み、2つめがあれば確認やエラーの窓
 
     const res = new Map(); // 作品の番号 → 字幕の一覧・長さ・音声
     let ready = new Map();
@@ -2099,14 +2149,24 @@ svg .f { fill: currentColor; }
     let asked = new Set();
     let gone = 0;
 
-    // 字幕が切ってあると、ずれを割り出せない。はじめての人だけ、英語字幕を出した状態から始める
-    try {
-      if (!localStorage.getItem(CAPS)) localStorage.setItem(CAPS, JSON.stringify({ language: 'en', type: 'Subtitle', subtype: 'Dialog' }));
-    } catch (e) {}
+    const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
+    // サイトの字幕が出ていないと、ずれを割り出せない。はじめは英語。その言葉の字幕が無い作品では、ある言葉に替えておく。サイトが出す言葉を返す
+    function caps(list) {
+      try {
+        const c = JSON.parse(localStorage.getItem(CAPS) || 'null');
+        const has = (l) => list.find((t) => lang0(t.lang) === l);
+        if (c && (!list.length || has(lang0(c.language)))) return lang0(c.language);
+        const t = has('en') || has('ja') || list[0];
+        localStorage.setItem(CAPS, JSON.stringify({ language: t ? t.lang : 'en', type: 'Subtitle', subtype: 'Dialog' }));
+        return lang0(t && t.lang);
+      } catch (e) {}
+    }
+    caps([]);
 
     L.hear((m) => {
       if (m.k !== 'subs' || !Array.isArray(m.list)) return;
       if (m.len && m.len < 300000) return; // 予告編
+      caps(m.list);
       const o = res.get(m.id);
       res.delete(m.id);
       res.set(m.id, o && !m.list.length ? { ...m, list: o.list } : m);
@@ -2188,7 +2248,7 @@ svg .f { fill: currentColor; }
           return;
         }
       }
-      if (k === lastText) return;
+      if (k === lastText || (!c && lastText === null)) return;
       if (moved(v) > 20) far = true;
       // 見はじめたときにもう出ていた文は、いつ始まったのか分からないので、時刻合わせには使わない
       const first = lastText === null;
@@ -2269,6 +2329,12 @@ svg .f { fill: currentColor; }
         asked.add(key);
         L.later('again', 15000, key).catch((e) => (L.why = String(e.message)));
       }
+      if (now.r && !sure && !near(f.v, now.r)) {
+        // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
+        const l = caps(now.r.list);
+        if (l !== now.eye) now.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch(() => {}));
+        now.eye = l;
+      }
       look();
       if (moved(f.v) > 20) far = true;
       if (ad()) {
@@ -2320,18 +2386,24 @@ svg .f { fill: currentColor; }
       const hit = mine || xs.find((a) => lang && a.lang.toLowerCase().split('-')[0] === lang.toLowerCase().split('-')[0]) || xs.find((a) => now && a.id === now.r.def);
       return xs.map((a) => ({ ...a, on: a === hit }));
     };
+    // 新しい画面の操作部は、動きがあったときだけ部品がある。動いたことにして出してもらう
+    const wake = () => [1, 2].forEach((n) => q(BOX) && q(BOX).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: n })));
+    const hit = (...n) => press(q(part(...n)));
     async function setAudio(a) {
       const opt = () => qa(part('audiotrackoption-container', 'audiotrackoption-text') + ',#' + SDK + 'audio-menu [role^="menuitem"],#' + SDK + 'audio-menu label').find((e) => text(e).startsWith(a.label));
-      if (!opt()) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+      if (!opt() && !hit('audio-button', 'subtitleaudiomenu-button')) {
+        // 新しい画面では、声は「設定」の中にある
+        wake();
+        if (await until(() => hit('settings-button'), 1500, 50)) await until(() => hit('audio-button'), 1500, 50);
+      }
       const e = await until(opt, 2500);
       const ok = e ? press(e) : false;
       setTimeout(() => {
-        if (seen(q(part('audio-menu', 'subtitleandaudiomenu-container')))) press(q(part('audio-button', 'subtitleaudiomenu-button')));
+        if (seen(q(part('audio-menu', 'subtitleandaudiomenu-container')))) press(q(part('settings-button')) || q(part('audio-button', 'subtitleaudiomenu-button')));
       }, 400);
       return ok;
     }
 
-    const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
     let page = null;
     return {
       key: 'prime',
@@ -2341,7 +2413,7 @@ svg .f { fill: currentColor; }
       video: () => (now ? now.v : null),
       step,
       ad,
-      modal: () => qa(part('are-you-still-watching-modal', 'pin-modal')).some(seen),
+      modal: () => qa(part('are-you-still-watching-modal', 'pin-modal') + ',' + BOX + ' + div h2').some(seen),
       error() {
         const e = qa(part('video-unavailable-error', 'player-stuck-streaming-delay-error', 'player-stuck-network-issue-error')).find(seen);
         if (!e) return null;
@@ -2354,7 +2426,8 @@ svg .f { fill: currentColor; }
       reset() {
         page = null;
       },
-      auto: () => (now ? true : null),
+      // 生中継(長さが決まっておらず、字幕の一覧も無い)は、ふつうに見てもらう
+      auto: () => (now ? !!now.r || now.v.duration !== Infinity : null),
       // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
       orig() {
         const xs = audioNow();
@@ -2410,19 +2483,20 @@ svg .f { fill: currentColor; }
       extra() {
         const out = [];
         const add = (e, label) => e && seen(e) && !out.some((x) => x.label === label) && out.push({ label, run: () => press(e) });
-        const s = q(part('skipelement-button'));
+        const s = q(part('skipelement-button')) || qa(BOX + ' button').find((e) => seen(e) && /^skip (intro|recap)$|(イントロ|オープニング|あらすじ).*スキップ/i.test(text(e)));
         add(s, /あらすじ|recap/i.test(text(s)) ? 'あらすじを飛ばす' : 'イントロを飛ばす');
         add(q(part('nextupcard-button', 'next-up-button')), '次の話へ');
         add(q(part('watch-credits-button')), 'クレジットを見る');
         return out;
       },
       leave() {
-        return press(q(part('close-player-button', 'playerclose-button') + ',.' + SDK + 'closebutton-wrapper button')) ? 'done' : 'back';
+        const shut = () => press(q(part('close-player-button', 'playerclose-button') + ',.' + SDK + 'closebutton-wrapper button'));
+        return shut() || (wake(), shut()) ? 'done' : 'back';
       },
       diag() {
         const v = now && now.v;
         const r = now && now.r;
-        return { 作品: now && now.key, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
+        return { 作品: !!now, 一覧: r ? r.list.length + '本' : 'なし', 長さ: r ? Math.round(r.len / 1000) + '秒(動画 ' + Math.round((v && v.duration) || 0) + '秒)' : '', ずれ: (sure ? '' : '未定 ') + off.toFixed(2) + '秒', 画面の字幕: v ? [...v.textTracks].filter((t) => t.mode !== 'disabled').map((t) => t.label + ':' + t.mode + ':' + (t.cues ? t.cues.length : '-')).join(' ') : '', 理由: r && r.bad };
       },
     };
   };
@@ -2509,12 +2583,13 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       return;
     }
     if (!chipEl) {
+      fitted = '';
       chipEl = document.createElement('futa-chip');
       const sh = chipEl.attachShadow({ mode: 'open' });
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = '字幕の画面へ';
-      b.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 20px;border-radius:23px;background:rgba(255,255,255,.96);color:#141414;font:700 15px/46px -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;box-shadow:0 3px 16px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent';
+      b.style.cssText = 'all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 20px;border-radius:23px;background:rgba(255,255,255,.96);color:#141414;font:700 15px/46px -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif;box-shadow:0 3px 16px rgba(0,0,0,.45);-webkit-tap-highlight-color:transparent;touch-action:manipulation';
       b.addEventListener('click', (e) => {
         e.stopPropagation();
         if (cur) {
@@ -2534,9 +2609,16 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   /* ---------- 画面の大きさ ---------- */
 
   let geo = null; // アプリから届く、画面の大きさと切り欠き { w, h, l, r, t, b }(ポイント)
+  let fitted = '';
+  // 1ポイントが、ページの中で何 px にあたるか。窓の幅(innerWidth)は、向きが変わる途中で見当ちがいの値になるので、
+  // 字幕の画面そのものの幅で量る。見張り(beat)からも呼ぶので、途中の値を拾っても、すぐ直る
   function fit() {
-    const z = geo && geo.w ? window.innerWidth / geo.w : 1;
-    const zz = Math.abs(z - 1) < 0.02 || !isFinite(z) ? 1 : Math.round(z * 1000) / 1000;
+    const box = cur && cur.ui && cur.ui.on ? cur.ui.host.getBoundingClientRect().width : document.documentElement.clientWidth;
+    const z = geo && geo.w && box ? box / geo.w : 1;
+    const zz = z < 1.02 || !isFinite(z) ? 1 : Math.round(z * 1000) / 1000;
+    const key = (cur && cur.ui ? cur.id : '') + '|' + zz + '|' + JSON.stringify(geo);
+    if (key === fitted) return;
+    fitted = key;
     if (cur && cur.ui) cur.ui.fit({ ...(geo || {}), z: zz });
     if (chipEl) chipEl.style.zoom = zz;
   }
@@ -2588,13 +2670,27 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   const fresh = (id) => ({ id, born: now(), ui: null, a: null, b: null, off: false, want: false, turn: { a: 0, b: 0 }, shift: 0, lost: 0, shown: null, saveAt: 0, voiced: false, loaded: false });
 
+  const raw = (c) => (vid ? vid.currentTime + k.off + c.shift : 0);
   const adapter = (c) => ({
-    time: () => (vid ? vid.currentTime + k.off + c.shift : 0),
+    // 移動を頼んだら、着くまでは行き先に居ることにする(Netflix の移動は少しかかる)
+    time() {
+      const t = raw(c);
+      const a = c.aim;
+      if (!a) return t;
+      const old = t > a.from - 0.3 && t < a.from + ((now() - a.at) / 1000) * 2 + 0.3; // まだ、頼む前の続きを流している
+      if (!old || Math.abs(t - a.t) < a.near || now() - a.at > 5000) c.aim = null;
+      return c.aim ? a.t : t;
+    },
     duration: () => k.dur || 0,
     playing: () => !!vid && !vid.paused && !vid.ended,
     play: () => S.play(),
     pause: () => S.pause(),
-    seek: (t) => S.seek(Math.max(0, t - c.shift)),
+    seek(t) {
+      const from = raw(c);
+      const d = Math.abs(from - t);
+      c.aim = d < 0.6 ? null : { t, from, at: now(), near: Math.min(0.7, d / 2) };
+      S.seek(Math.max(0, t - c.shift));
+    },
     rate(r) {
       rate = r;
       rateAt = now();
@@ -2602,7 +2698,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       S.rate(r);
     },
     ad: () => why,
-    title: () => ({ service: S.name, video: c.id, url: pageUrl(c), ...S.title() }),
+    title: () => ({ service: KEY, video: c.id, url: pageUrl(c), ...S.title() }),
     extra: () => S.extra(),
     shift(d) {
       if (d === undefined) return c.shift;
@@ -2668,23 +2764,31 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   async function fetchOne(c, w, cands) {
     const my = ++c.turn[w];
     let err = null;
-    for (const t of cands.slice(0, 3)) {
-      try {
-        const r = await t.get();
-        if (c !== cur || my !== c.turn[w]) return false;
-        c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
-        show(c);
-        if (w === 'a') needJa(c);
-        return true;
-      } catch (e) {
-        err = e;
-        L.why = t.label + ': ' + ((e && e.message) || e);
+    for (const rest of [0, 5000, 10000, 20000, 40000, 60000]) {
+      // 電波のせいで取れなかったときは、間をおいて取り直す
+      if (rest) {
+        if (!err || !err.net) break;
+        await K.sleep(rest);
         if (c !== cur || my !== c.turn[w]) return false;
       }
-    }
-    if (err) {
-      note('字幕を取れない', { code: w, text: L.why });
-      if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+      for (const t of cands.slice(0, 3)) {
+        try {
+          const r = await t.get();
+          if (c !== cur || my !== c.turn[w]) return false;
+          c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
+          show(c);
+          if (w === 'a') needJa(c);
+          return true;
+        } catch (e) {
+          err = e;
+          L.why = t.label + ': ' + ((e && e.message) || e);
+          if (c !== cur || my !== c.turn[w]) return false;
+        }
+      }
+      if (err && !rest) {
+        note('字幕を取れない', { code: w, text: L.why });
+        if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+      }
     }
     return false;
   }
@@ -2741,7 +2845,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   function needJa(c) {
     if (!c.noJa || !c.a || base(c.a.lang) === 'ja' || (c.yaku && c.yaku.of === c.a)) return;
     const src = c.a;
-    const Y = { of: src, units: C.units(src.cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
+    // [Music] などの音の説明は、訳にも文の区切りにも入れない
+    const cues = src.cues.map((x) => ({ ...x, t: x.sfx ? '' : C.noSfx(x.t, src.lang) })).filter((x) => x.t);
+    const Y = { of: src, cues, units: C.units(cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
     c.yaku = Y;
     Y.ja = Y.units.map(() => '');
     if (src.rough) src.rough().then((r) => {
@@ -2768,7 +2874,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   // 見ている所の少し先まで、まとめて訳を頼む
   async function moreJa(c) {
     const Y = c.yaku;
-    if (!Y || Y.busy || Y.fail >= 3 || Y.of !== c.a || now() < Y.wait) return;
+    if (!Y || Y.busy || Y.of !== c.a || now() < Y.wait) return;
     const t = vid ? vid.currentTime + k.off : 0;
     const from = Math.max(0, Y.units.findIndex((u) => u.e > t - 1));
     let i = from;
@@ -2777,7 +2883,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = i === from ? 14 : 40; // はじめと、飛んだ直後は、少なく頼んで早く出す
     const idx = [];
     for (let j = i; j < Y.units.length && idx.length < n; j++) if (!Y.ja[j]) idx.push(j);
-    const say = (u) => Y.of.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
+    const say = (u) => Y.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
     Y.busy = true;
     try {
       const r = await native('cloud', { action: 'yaku', lang: base(Y.of.lang), title: S.title().title, lines: idx.map((j) => say(Y.units[j])), before: Y.units.slice(Math.max(0, i - 5), i).map(say) });
@@ -2789,7 +2895,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       paintJa(c);
     } catch (e) {
       Y.fail++;
-      Y.wait = now() + 8000 * Y.fail;
+      Y.wait = now() + Math.min(120000, 8000 * Y.fail);
       L.why = '訳: ' + ((e && e.message) || e);
       if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast('日本語の字幕が無い作品です。' + plain(e).message, 3200);
     } finally {
@@ -2799,17 +2905,34 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   /* ---------- 開け閉め ---------- */
 
+  // 字幕の画面を開いた・閉じたの知らせ。アプリは、開いているあいだ横向きにして帯をしまう。
+  // 次の動画へ移るだけのときは、すぐ次が始まるので少し待つ(続けて見るたびに、画面が縮んだり回ったりしないように)
+  let later = 0;
+  const settle = () => {
+    if (!later) return;
+    clearTimeout(later);
+    later = 0;
+    tell('screen', { on: false, next: true });
+  };
+  function screen(on, next) {
+    clearTimeout(later);
+    later = 0;
+    if (on || !next) tell('screen', { on, next: false });
+    else later = setTimeout(settle, 8000);
+  }
+
   function open(c) {
     chip(false);
     addCss();
     cls('futa-on', true);
     stage(true);
-    tell('screen', { on: true });
+    screen(true);
     rate = (prefs && prefs.rate) || 1;
     rateTry = 0;
     k = S.clock();
     c.ui = root.FutaUI(adapter(c), envOf(c));
     c.ui.open();
+    fitted = '';
     fit();
     home(vid);
     if (S.sound && !c.heard) c.heard = !!S.sound() || true;
@@ -2817,7 +2940,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (c.a || c.b) show(c, true);
     else load(c);
   }
-  function close(c) {
+  function close(c, next) {
     if (!c || !c.ui) return;
     save(c, true);
     const ui = c.ui;
@@ -2827,7 +2950,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     cls('futa-on', false);
     cls('futa-hide', false);
     if (vid && rate !== 1) S.rate(1);
-    tell('screen', { on: false });
+    screen(false, next);
   }
   function leave(c) {
     const how = S.leave();
@@ -2851,8 +2974,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   // どこまで見たかを、アプリに覚えてもらう
   function save(c, force) {
-    if (!vid || !k.dur || k.dur === Infinity || k.ok === false || why) return;
-    const t = vid.currentTime + k.off;
+    if (!vid || !k.dur || k.dur === Infinity || k.ok === false) return;
+    let t = vid.currentTime + k.off;
+    const end = why === 'end' && t > k.dur * 0.8; // 見終わりの画面が出たら、最後まで見たことにする(「続きから」に残さない)
+    if (why && !end) return;
+    if (end) t = k.dur;
     if (t < 20 || (!force && now() - c.saveAt < 15000)) return;
     c.saveAt = now();
     tell('watch', { service: KEY, video: c.id, ...S.title(), url: pageUrl(c), t: Math.round(t), dur: Math.round(k.dur) });
@@ -2868,7 +2994,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const id = S.id();
       if ((cur ? cur.id : '') !== id) {
         if (!cur) door = history.length;
-        close(cur);
+        close(cur, !!id);
+        if (!id) settle();
         chip(false);
         S.reset(id);
         cur = id ? fresh(id) : null;
@@ -2890,8 +3017,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const was = why;
       why = ad ? 'ad' : bad ? 'err' : S.modal() ? 'ask' : S.over && S.over() ? 'end' : '';
       if (why !== was) {
+        c.ui.tick(); // 「ゆっくり」の途中なら、先に片づける(そこで速さが戻る)
         if (why === 'ad' && rate !== 1) S.rate(1); // 広告は、ふつうの速さで流す
-        c.ui.tick();
+        if (why === 'end') save(c, true);
         hide(c);
       }
       addCss(); // サイトが頭の部分を書き直しても、付け直す
@@ -2899,6 +3027,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const inFull = document.fullscreenElement || document.webkitFullscreenElement;
       const place = inFull || document.body;
       if (place && c.ui.host.parentNode !== place) place.append(c.ui.host);
+      fit();
       if (why) return;
       k = S.clock();
       if (k.ok === false) {
@@ -2934,18 +3063,22 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       }
       return;
     }
-    if (c.off) return chip(!!vid);
+    if (c.off) return chip(!!vid && c.off !== 'none');
     if (!live) {
       if (!ad && now() - c.born > 40000) note(vid ? '再生が始まらない' : '動画が見つからない');
       return;
     }
     const au = S.auto();
     if (au === null) {
-      if (now() - c.born < 9000) return;
-      note('作品の説明が来ない');
+      if (now() - c.born > 9000) {
+        note('作品の説明が来ない');
+        chip(true);
+      }
+      return;
     }
     if (au) open(c);
     else {
+      settle();
       c.off = true;
       if (S.tracks() && S.tracks().length) chip(true);
       else c.off = 'none';
@@ -2960,7 +3093,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const t = (x) => (x ? x.label + ' ' + x.cues.length + '行' : 'なし');
     return {
       サービス: S.name,
-      ページ: location.hostname + location.pathname.replace(/[A-Z0-9]{10,}|\d{5,}/gi, '…'),
+      ページ: location.hostname + location.pathname.replace(/[^/]+/g, (x) => (/^(watch|browse|title|gp|video|detail|dp|storefront|region|-|[a-z]{2})$/.test(x) ? x : '…')),
       見る画面: !!(c && c.ui),
       動画: v ? { 元: (v.currentSrc || (v.srcObject ? 'srcObject' : '')).slice(0, 12), 長さ: Math.round(v.duration || 0), 大きさ: v.videoWidth + '×' + v.videoHeight, 状態: v.readyState + (v.paused ? ' 停止' : ' 再生') + (v.error ? ' エラー' + v.error.code : '') } : 'なし',
       上の段: t(c && c.a),

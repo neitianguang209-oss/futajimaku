@@ -125,6 +125,14 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// ボタンや字の大きさが、画面に合っている(パソコン用のページは縮めて表示されるので、そのぶん大きく作る)
+    private func fits(_ name: String) {
+        see(name, 6) { v in
+            let f = v.o["web"] as? [Double] ?? []
+            return f.count == 4 && abs(v.n("z") / max(v.n("iw") / max(f[2], 1), 1) - 1) < 0.03
+        }
+    }
+
     /// まん中を2回押して止める。帯は出たままになるので、あわてずに押せる
     private func hold() {
         if !now.b("paused") { empty().doubleTap() } else if !now.b("bars") { empty().tap() }
@@ -161,6 +169,7 @@ final class FlowTests: XCTestCase {
             let f = v.o["web"] as? [Double] ?? []
             return f.count == 4 && f[0] == 0 && f[1] == 0 && f[2] == v.o["w"] as? Double && f[3] == v.o["h"] as? Double
         }
+        fits("ボタンや字の大きさが、画面に合っている")
         see("英語と日本語が並ぶ") { $0.both }
         see("サイトの字幕は隠れている") { $0.b("hideSite") }
         let zoom = now.n("zoom")
@@ -206,10 +215,12 @@ final class FlowTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(3)
             see("iPad のよこ向きでも出る") { $0.ready && $0.wide }
+            fits("よこ向きでも、大きさが合っている")
             shot("nf-wide")
             XCUIDevice.shared.orientation = .portrait
             pause(3)
             see("iPad のたて向きでも出る") { $0.ready && !$0.wide }
+            fits("たて向きに戻しても、大きさが合っている")
         }
         hold()
         press("戻る")
@@ -279,6 +290,7 @@ final class FlowTests: XCTestCase {
         // 再生ボタンは、サイトのボタン(左上にある)
         app.webViews.buttons["再生"].firstMatch.tap()
         guard see("プライムの形のページで、自動で開いて字幕が2つ出る", 40, { $0.ready }) else { return }
+        fits("ボタンや字の大きさが、画面に合っている")
         see("英語と日本語が並ぶ") { $0.both }
         shot("pv-1")
         flow("pv")

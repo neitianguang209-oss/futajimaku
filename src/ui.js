@@ -93,14 +93,15 @@
   color: #fff; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
 :host(.on) { display: block; }
-@media (orientation: portrait) { :host { --fs: min(4.9vw, 3vh); } }
-* { box-sizing: border-box; }
+@media (orientation: portrait) { :host { --fs: min(4.9vw, 2.75vh); } }
+/* 2回押しで拡大しない指定。この箱(shadow)の中には外側の指定が届かないので、全部の部品に付ける */
+* { box-sizing: border-box; touch-action: manipulation; }
 button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
 svg .l { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 svg .f { fill: currentColor; }
-.touch { position: absolute; inset: 0; }
+.touch { position: absolute; inset: 0; touch-action: none; }
 
 /* 字幕 */
 .subs { position: absolute; left: calc(var(--l) + 8px); right: calc(var(--r) + 8px); bottom: calc(var(--b) + var(--lift, 0px)); display: flex; flex-direction: column; align-items: center; gap: .18em;
@@ -150,7 +151,7 @@ svg .f { fill: currentColor; }
 .seg { display: flex; flex: none; border-radius: 11px; background: rgba(40,40,40,.72); padding: 3px; }
 .seg button { font-size: 13px; font-weight: 700; padding: 0 12px; height: 34px; display: flex; align-items: center; border-radius: 8px; color: rgba(255,255,255,.82); }
 .seg button.on { background: #fff; color: #111; }
-.mid { top: 42%; transform: translateY(-50%); left: 0; right: 0; justify-content: center; gap: clamp(26px, 7vw, 74px); }
+.mid { top: calc(42% - (var(--k) - 1) * 32%); transform: translateY(-50%); left: 0; right: 0; justify-content: center; gap: clamp(26px, 7vw, 74px); }
 .mid button { width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.4); }
 .mid .big { width: 72px; height: 72px; }
 .mid button:active { background: rgba(255,255,255,.26); }
@@ -192,7 +193,7 @@ svg .f { fill: currentColor; }
 .set .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: rgba(255,255,255,.12); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
 .set .opts button.on { background: #fff; color: #111; font-weight: 700; }
 .set p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: .62; }
-.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; content-visibility: auto; contain-intrinsic-size: auto 58px; }
+.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
 .row div { font-size: 15px; font-weight: 600; line-height: 1.4; }
 .row div + div { font-size: 13px; font-weight: 500; opacity: .72; margin-top: 2px; }
 .row.now { background: rgba(255,192,77,.2); }
@@ -210,7 +211,7 @@ svg .f { fill: currentColor; }
   .mid { top: 50%; }
   .subs, .bars .subs { top: calc(50% + 29vw); bottom: auto; }
   .side { bottom: calc(var(--b) + 66px); }
-  .extra { top: auto; bottom: calc(var(--b) + 74px); }
+  .extra { top: auto; bottom: calc(var(--b) + 74px); right: calc(var(--r) + 66px); }
   .top { flex-wrap: wrap; row-gap: 2px; }
   .top .name { flex: 1 1 140px; }
   .top .seg { order: 9; margin: 0 auto; }
@@ -442,14 +443,26 @@ svg .f { fill: currentColor; }
     }
 
     /* ----- 画面をさわる ----- */
+    // iPhone は、2回つづけて押すのを「拡大」とみなして click を届けないことがあるので、指の上げ下げを直接見て数える
+    let zoom = 1; // 1ポイントが、ページの中で何 px か
     let last = { t: 0, x: 0 };
+    let down = null;
     let single = 0;
-    touch.addEventListener('click', (e) => {
+    touch.addEventListener('pointerdown', (e) => (down = e.isPrimary ? { id: e.pointerId, t: e.timeStamp, x: e.clientX, y: e.clientY } : null));
+    touch.addEventListener('pointercancel', () => (down = null));
+    touch.addEventListener('pointerup', (e) => {
+      const d = down;
+      down = null;
+      // なぞった・長く押した・指が2本のときは、押したことにしない
+      if (d && d.id === e.pointerId && e.timeStamp - d.t < 600 && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 18 * zoom) tap(e);
+    });
+    function tap(e) {
       if (panel.classList.contains('on')) return closePanel();
       if (card.classList.contains('on')) return closeWord(true);
-      const now = performance.now();
-      const x = e.clientX / window.innerWidth;
-      if (now - last.t < 320 && Math.abs(e.clientX - last.x) < 70) {
+      const now = e.timeStamp;
+      const w = touch.getBoundingClientRect();
+      const x = (e.clientX - w.left) / w.width;
+      if (now - last.t < 340 && Math.abs(e.clientX - last.x) < 80 * zoom) {
         clearTimeout(single);
         last = { t: now, x: e.clientX };
         if (x < 0.38) {
@@ -463,8 +476,8 @@ svg .f { fill: currentColor; }
       }
       last = { t: now, x: e.clientX };
       clearTimeout(single);
-      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 250);
-    });
+      single = setTimeout(() => bars(!barsOn(), !ad.playing()), 260);
+    }
 
     /* ----- 位置の棒 ----- */
     let drag = null;
@@ -512,6 +525,8 @@ svg .f { fill: currentColor; }
     let shown = '';
     let cur = { a: [], b: [] };
     let peeked = -1; // 日本語を開いてある、上の段の番号
+    let seen = []; // そのとき開いた、下の段の番号。1つの訳が英語2枚にまたがるときは、英語が次の1枚になっても開いておく
+    const opened = () => peeked !== -1 && (cur.a.includes(peeked) || cur.b.some((j) => seen.includes(j)));
     let hold = null; // 消えた直前の文を、少しのあいだ出し直す { a, b, until }
     function tick() {
       if (!on) return;
@@ -540,7 +555,7 @@ svg .f { fill: currentColor; }
     let ticks = 0;
 
     function paint() {
-      const open = P.mode !== 'a' || !A.length || (cur.a.length && cur.a.includes(peeked)) || (!cur.a.length && cur.b.length && peeked === -2 - cur.b[0]);
+      const open = P.mode !== 'a' || !A.length || opened();
       const key = cur.a.join() + '|' + cur.b.join() + '|' + P.mode + '|' + open + '|' + (hold ? 1 : 0);
       if (key === shown) return;
       shown = key;
@@ -550,6 +565,7 @@ svg .f { fill: currentColor; }
       line(lb, showB ? cur.b : [], B, info.b && info.b.lang, false);
       hid.style.display = !open && cur.b.length ? '' : 'none';
       subs.classList.toggle('just', !!hold);
+      if (sel) mark();
     }
     // 1段ぶんの字を並べる。上の段は、語ごとに押せるようにする
     let words = [];
@@ -583,12 +599,13 @@ svg .f { fill: currentColor; }
       wake();
       if (P.mode !== 'a') return;
       if (cur.a.length || cur.b.length) {
-        const k = cur.a.length ? cur.a[0] : -2 - cur.b[0];
-        peeked = peeked === k ? -1 : k;
+        peeked = opened() ? -1 : cur.a.length ? cur.a[0] : -2;
+        seen = cur.b;
       } else {
         const i = C.lower(A, ad.time() + 0.01) - 1;
         if (i < 0) return;
         peeked = i;
+        seen = link.ab[i];
         hold = { a: [i], b: link.ab[i], until: performance.now() + 2600 };
         cur = hold;
       }
@@ -619,8 +636,13 @@ svg .f { fill: currentColor; }
         }
       }
       sel = { i: w.i, from, to, was };
-      words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= from && x.n <= to));
+      mark();
       openWord(words.slice(from, to + 1).map((x) => x.t).join(''));
+    }
+    // 選んだ語に色を付け、カードを字幕に合わせる
+    function mark() {
+      words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= sel.from && x.n <= sel.to));
+      placeCard();
     }
     async function openWord(text) {
       const my = ++seq;
@@ -629,7 +651,8 @@ svg .f { fill: currentColor; }
       const ja = jaOf(u);
       const item = { word: text, lang, line: textOf(u), ja, mean: '', note: '', t: u.s, ...ad.title() };
       const h = el('h3', '', text);
-      const star = button('ib', '保存', () => toggleSave(item, star), icon('star'));
+      let job = null; // ☆ を押した保存
+      const star = button('ib', '保存', () => (job = toggleSave(item, star)), icon('star'));
       const quick = el('p', 'wait', '…');
       const here = el('p', 'h wait', '考えています…');
       const kids = [el('div', 'hd', h, button('ib', '発音を聞く', () => speak(text, info.a && info.a.lang), icon('sound')), env.native && env.has && env.has('book') ? button('ib', '辞書', () => env.native('book', { word: text }), icon('book')) : null, star, button('ib', '閉じる', () => closeWord(true), icon('close'))), quick];
@@ -653,12 +676,13 @@ svg .f { fill: currentColor; }
       if (!env.explain) return;
       try {
         const r = await env.explain({ word: text, line: item.line, ja, lang, title: item.title || '', before: A.slice(Math.max(0, sel.i - 3), sel.i).map((x) => x.t), after: A.slice(sel.i + 1, sel.i + 2).map((x) => x.t) });
-        if (my !== seq) return;
-        here.className = 'h';
-        here.replaceChildren(el('span', '', r.word && r.word.toLowerCase() !== text.toLowerCase() ? el('b', '', r.word + '　') : null, r.mean || '', r.note ? el('span', 'q', '\u3000' + r.note) : null));
         item.here = r.mean;
         item.note = r.note || '';
         if (r.word) item.base = r.word;
+        if (job) job.then(() => item.id && env.save(item)).catch(() => {}); // 説明より先に ☆ を押していたら、意味を足す
+        if (my !== seq) return;
+        here.className = 'h';
+        here.replaceChildren(el('span', '', r.word && r.word.toLowerCase() !== text.toLowerCase() ? el('b', '', r.word + '　') : null, r.mean || '', r.note ? el('span', 'q', '\u3000' + r.note) : null));
       } catch (e) {
         if (my !== seq) return;
         if (e && e.quiet) here.remove();
@@ -730,6 +754,7 @@ svg .f { fill: currentColor; }
 
     /* ----- 設定と一覧 ----- */
     let listRows = null;
+    let roam = false; // 本人が一覧を動かしたら、追いかけるのをやめる
     function openPanel(title, body) {
       closeWord(false);
       panel.replaceChildren(el('div', 'ph', el('span', '', title), button('ib', '閉じる', closePanel, icon('close'))), body);
@@ -807,9 +832,12 @@ svg .f { fill: currentColor; }
     function openList() {
       const body = el('div', 'body');
       if (!us.length) body.append(el('p', '', '字幕がまだありません'));
+      roam = false;
+      for (const n of ['touchmove', 'wheel']) body.addEventListener(n, () => (roam = true), { passive: true });
       listRows = us.map((u) => {
         const ja = P.mode !== 'a' && jaOf(u);
         const b = button('row', '', () => {
+          roam = false;
           endLoop();
           ad.seek(Math.max(0, u.s - 0.1));
           ad.play();
@@ -832,6 +860,7 @@ svg .f { fill: currentColor; }
       const r = listRows[k];
       if (!r) return;
       r.classList.add('now');
+      if (roam) return;
       const box = r.parentNode;
       const want = r.offsetTop - box.offsetTop - box.clientHeight * 0.36;
       box.scrollTo({ top: want, behavior: jump ? 'auto' : 'smooth' });
@@ -905,7 +934,8 @@ svg .f { fill: currentColor; }
       for (const c of tr.cues) {
         if (P.sfx && c.sfx) continue;
         let t = c.t;
-        if (P.sfx && tr.sfx !== false) t = C.noSfx(t, tr.lang);
+        // 自動の訳は本文の( )を残し、[音楽] のような音の説明だけを外す
+        if (P.sfx) t = tr.sfx === false ? t.replace(/[[［][^\]］]*[\]］]\s*/g, '').trim() : C.noSfx(t, tr.lang);
         if (!t) continue;
         out.push({ ...c, t: C.flow(t, tr.lang) });
       }
@@ -939,6 +969,7 @@ svg .f { fill: currentColor; }
         late = null;
         info = { ...info, b };
         const had = B.length;
+        seen = []; // 番号が変わるので忘れる
         B = clean(b);
         link = C.pair(A, B);
         hold = null;
@@ -948,9 +979,10 @@ svg .f { fill: currentColor; }
       },
       // 画面の切り欠き(l r t b、ポイント)と、ページの縮み(z)に合わせる
       fit(g) {
-        const z = g.z || 1;
+        const z = (zoom = g.z || 1);
         host.style.setProperty('--z', z);
         for (const k of ['l', 'r', 't', 'b']) host.style.setProperty('--s' + k, Math.round((g[k] || 0) * z) + 'px');
+        if (sel) placeCard();
       },
       setInfo(more) {
         info = { ...info, ...more };

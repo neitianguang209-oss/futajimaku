@@ -61,13 +61,13 @@
       // 字幕ファイルを取る。ふつうに取れないときだけ、アプリに頼む
       async text(url, opt) {
         try {
-          const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', ...opt });
+          const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000), ...opt });
           if (!r.ok) throw Object.assign(new Error('通信 ' + r.status), { status: r.status });
           return await r.text();
         } catch (e) {
           if (e.status && e.status < 500) throw e;
           const t = await native('get', { url }).catch(() => null);
-          if (typeof t !== 'string') throw e;
+          if (typeof t !== 'string') throw Object.assign(e, { net: true });
           return t;
         }
       },
