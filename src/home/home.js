@@ -334,15 +334,14 @@
 
   /* ---------- 設定と使い方 ---------- */
 
+  // 明るさ。受け取れる新しいアプリ(返事に look が入る)ではアプリが、古いアプリとブラウザではこのページが覚える
   const LIGHTS = { '': '自動', light: 'ライト', dark: 'ダーク' };
-  function light(v) {
-    store.set('light', v);
-    window.futaLight(v);
-  }
+  const light = () => (info && info.look ? info.look.replace('auto', '') : store.get('light', ''));
   function pickLight(v) {
-    light(v);
-    if (info && info.look) native('look', { style: v || 'auto' }).catch(say);
-    else store.set('lightOwn', true); // アプリにまだ渡していない
+    window.futaLight(v);
+    if (!info || !info.look) return store.set('light', v);
+    info.look = v || 'auto';
+    native('look', { style: info.look }).catch(say);
   }
   const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
   const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
@@ -384,7 +383,7 @@
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
-        set('明るさ', opts(Object.entries(LIGHTS), store.get('light', ''), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
+        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
@@ -416,12 +415,13 @@
     } catch (e) {
       return;
     }
-    // 明るさを受け取れるアプリ(返事に look が入る)では、アプリの値を正とする。古いアプリで選んであった分だけは、最初の1回にこちらから渡す
+    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。古いアプリで選んであった分は、ここで1回だけ渡す
     if (info.look) {
       delete document.documentElement.dataset.old;
-      if (info.look === 'auto' && store.get('lightOwn', false)) pickLight(store.get('light', ''));
-      else light(info.look === 'auto' ? '' : info.look);
-      store.set('lightOwn', false);
+      const own = store.get('light', '');
+      store.set('light', '');
+      if (own && info.look === 'auto') pickLight(own);
+      else window.futaLight(light());
     }
     // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
     if (info.key && !key()) window.Aikotoba.set(info.key);
@@ -437,6 +437,8 @@
       pull();
     }
   };
+  // 新しいアプリの明るさは窓ごと変わり、ここには端末の設定の変化として届く。字幕の画面で変えて戻ったとき、返事を待つ間に前の色を見せない
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => info && info.look && window.futaLight(''));
   skin();
   paint();
   window.futaShown();

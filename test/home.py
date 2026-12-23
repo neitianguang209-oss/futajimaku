@@ -41,14 +41,21 @@ WORDS = [
 CLOUD = [
     {'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak? We are not ready | Bill Gates | TED', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 300, 'dur': 516, 'updated_at': '2099-01-01T00:00:00Z'},
 ]
-# その中に見えている字の [地の色との差(いちばん小さい所の倍率), 調べた数, 地の明るさ(0〜1)]
+# その中に見えている字の [読みにくい字, 調べた数, 地の明るさ(0〜1)]。地の色との差が 4.5倍に届かない字を、読みにくいとする(決まりの薄い字 --ink3 と、大きい太字は 3倍まで)
 READ = r'''((root) => {
-  const rgb = (e, k) => getComputedStyle(e)[k].match(/[\d.]+/g).map(Number);
+  const css = getComputedStyle;
+  const rgb = (e, k) => css(e)[k].match(/[\d.]+/g).map((x, i) => (css(e)[k].startsWith('color(') && i < 3 ? x * 255 : +x));
   const lum = (c) => c.slice(0, 3).map((x) => ((x /= 255) > 0.03928 ? ((x + 0.055) / 1.055) ** 2.4 : x / 12.92)).reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0);
   const ground = (e) => (rgb(e, 'backgroundColor')[3] === 0 ? ground(e.parentElement) : rgb(e, 'backgroundColor'));
   const says = (e) => e.offsetHeight && (e.matches('input:not([type=checkbox])') || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
-  const r = [...document.querySelectorAll(root + ' *')].filter(says).map((e) => [lum(rgb(e, 'color')) + 0.05, lum(ground(e)) + 0.05]);
-  return [Math.min(...r.map(([a, b]) => Math.max(a, b) / Math.min(a, b))), r.length, lum(ground(document.querySelector(root)))];
+  const pale = css(document.querySelector('.site small')).color;
+  const es = [...document.querySelectorAll(root)].flatMap((x) => [...x.querySelectorAll('*')]).filter(says);
+  const bad = es.flatMap((e) => {
+    const [a, b] = [lum(rgb(e, 'color')) + 0.05, lum(ground(e)) + 0.05];
+    const x = Math.max(a, b) / Math.min(a, b);
+    return x < (css(e).color === pale || (parseFloat(css(e).fontSize) > 18.6 && css(e).fontWeight >= 700) ? 3 : 4.5) ? [e.textContent.slice(0, 12) + ' ' + x.toFixed(2)] : [];
+  });
+  return [bad, es.length, lum(ground(document.querySelector(root)))];
 })'''
 sent = []
 slow = {'load': 0, 'send': 0, 'bad': False}  # 読み込みを待たせる秒数・送る分を待たせる秒数・送る分だけ失敗させる
@@ -117,6 +124,11 @@ def main():
         v = t.js("(() => { const x = [...document.querySelectorAll('.sheet h3')].find((x) => x.textContent === '明るさ').parentElement; [...x.querySelectorAll('button')].find((b) => b.textContent === '%s').click(); return (x.querySelector('.fine') || {}).textContent || ''; })()" % label)
         time.sleep(0.4)
         return v
+
+    def skins(t, root):
+        """5つの色を順に当てて、読みにくい字と、調べた数を集める"""
+        r = [t.js("document.documentElement.dataset.skin = '" + k + "'; " + READ + "('" + root + "')") for k in ('mono', 'forest', 'pink', 'navy', '')]
+        return [x[0] for x in r if x[0]], min(x[1] for x in r)
 
     def told(t):
         return json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'look').map((x) => x.body.style))"))
@@ -224,6 +236,8 @@ def main():
         t = tab('', w=320, h=568, dark=True)
         t.shot(os.path.join(OUT, 'h6.png'))
         check('合言葉が無いときは、案内が出る', t.js("document.querySelector('.note .btn.main') ? 1 : 0"))
+        r = skins(t, '.main')
+        check('ダークの5つの色のどれでも、「合言葉を入れる」が読める', not r[0] and r[1] > 8, r)
         wide = t.js("(() => { const bad = [...document.querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > innerWidth + 1); return bad.map((x) => x.tagName + '.' + x.className).slice(0, 5).join(); })()")
         check('いちばん小さい画面でもはみ出さない', not wide, wide)
         t.js("document.querySelector('.note .btn.main').click()")
@@ -263,13 +277,14 @@ def main():
             t.js("Aikotoba.ask(); document.querySelector('.akt-go').click()")
             time.sleep(0.4)
             r = t.js(READ + "('.akt-box')")
-            check(n + '合言葉の窓も選んだ明るさで、どの字も読める', r[0] >= 4.5 and r[1] == 8 and (r[2] > 0.8 if v == 'light' else r[2] < 0.05), r)
+            check(n + '合言葉の窓も選んだ明るさで、どの字も読める', not r[0] and r[1] == 8 and (r[2] > 0.8 if v == 'light' else r[2] < 0.05), r)
             t.shot(os.path.join(OUT, v + '-pass.png'))
             t.js("document.querySelector('.akt-later').click()")
-            if v == 'light':
-                t.js("[...document.querySelectorAll('h2 .pill')].pop().click()")
-                r = [t.js("document.documentElement.dataset.skin = '" + k + "'; " + READ + "('.main')") for k in ('mono', 'forest', 'pink', 'navy', '')]
-                check('ライトでは、5つの色のどれでも字が読める', min(x[0] for x in r) >= 3 and r[0][1] > 25, r)
+            t.js("[...document.querySelectorAll('h2 .pill')].pop().click()")
+            r = skins(t, '.main')
+            t.js("document.querySelector('.word [aria-label=\"覚えた\"]').click()")
+            r2 = skins(t, '.toast')
+            check(n + '5つの色のどれでも、選んだボタンも知らせも読める', not r[0] and r[1] > 25 and not r2[0] and r2[1] == 2, [r, r2])
             device(t, not dark)
             time.sleep(0.2)
             check(n + '端末も同じ明るさに変われば、帯は消える', seen(t) == [want, want, x[2]], seen(t))
@@ -285,7 +300,7 @@ def main():
         pick(t, 'ライト')
         t.js("sessionStorage.look = 'dark'")
         again(t)
-        check('新しいアプリ: このページの控えより、アプリの値', seen(t) == [D, D, D + ',' + D] and t.js("localStorage['futajimaku:light']") == '"dark"' and not told(t), [seen(t), told(t)])
+        check('新しいアプリ: このページの控えより、アプリの値', seen(t) == [D, D, D + ',' + D] and t.js("localStorage['futajimaku:light']") == '""' and not told(t), [seen(t), told(t)])
         fine = pick(t, 'ライト')
         pick(t, '自動')
         pick(t, 'ダーク')
@@ -293,6 +308,14 @@ def main():
         t.js("__info.look = 'auto'; futaShown()")
         time.sleep(0.4)
         check('新しいアプリ: アプリの側で変われば、ついていく', seen(t) == [L, L, L + ',' + D] and len(told(t)) == 3, seen(t))
+        # 字幕の画面のほうで変えたとき。アプリの窓の明るさは、端末の設定のかわりにページへ届く
+        pick(t, 'ライト')
+        t.js("__info.look = sessionStorage.look = 'dark'")
+        device(t, True)
+        time.sleep(0.2)
+        check('新しいアプリ: ほかの画面で変えると、アプリに聞き直す前から新しい色', seen(t)[:2] == [D, D], seen(t))
+        again(t)
+        check('新しいアプリ: ほかの画面で変えたあとに開いても、前の色から始まらない', t.js('__first') == 'light dark' and seen(t) == [D, D, D + ',' + D], [t.js('__first'), seen(t)])
         # 古いアプリで選んであった分は、入れ替えたときに1回だけ渡す(アプリのほうでは、まだ選んでいないとき)
         t = tab('test-key', dark=True)
         pick(t, 'ライト')

@@ -13,7 +13,7 @@
 <link rel="icon" href="icons/icon-192.png?v=1">
 <link rel="apple-touch-icon" href="icons/icon-180.png?v=1">
 <script>
-// 明るさは、最初に描く前に決める(あとから決めると、開いた瞬間に端末の側の色が見える)。空なら端末の設定に従う
+// 明るさは、最初に描く前に決める(あとから決めると、開いた瞬間に端末の側の色が見える)。空なら端末の設定(新しいアプリでは、アプリの窓の明るさ)に従う
 window.futaLight = (v) => {
   document.documentElement.dataset.light = v || '';
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = (v || m.media).includes('dark') ? '#000000' : '#f2f2f0';
