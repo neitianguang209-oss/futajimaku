@@ -212,8 +212,10 @@
       if (now.r && !sure && !near(f.v, now.r)) {
         // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
         const l = caps(now.r.list);
-        if (l !== now.eye) now.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch(() => {}));
-        now.eye = l;
+        const n = now;
+        // 電波のせいで取れなかったら、5秒おいてもう一度
+        if (l !== n.eye) n.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch((e) => e.net && setTimeout(() => (n.eye = null), 5000)));
+        n.eye = l;
       }
       look();
       if (moved(f.v) > 20) far = true;

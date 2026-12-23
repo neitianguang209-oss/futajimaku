@@ -173,7 +173,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const t = raw(c);
       const a = c.aim;
       if (!a) return t;
-      const old = t > a.from - 0.3 && t < a.from + ((now() - a.at) / 1000) * 2 + 0.3; // まだ、頼む前の続きを流している
+      const old = a.old.some((x) => t > x.t - 0.3 && t < x.t + ((now() - x.at) / 1000) * 2 + 0.3); // まだ、頼む前の続きを流している
       if (!old || Math.abs(t - a.t) < a.near || now() - a.at > 5000) c.aim = null;
       return c.aim ? a.t : t;
     },
@@ -182,9 +182,12 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     play: () => S.play(),
     pause: () => S.pause(),
     seek(t) {
-      const from = raw(c);
+      const p = c.aim; // まだ着いていない、前の頼み(続けて押したときは、その行き先から数える)
+      const from = p ? p.t : raw(c);
       const d = Math.abs(from - t);
-      c.aim = d < 0.6 ? null : { t, from, at: now(), near: Math.min(0.7, d / 2) };
+      if (d >= 0.6) c.aim = { t, at: now(), near: Math.min(0.7, d / 2), old: [...(p ? p.old : []), { t: from, at: now() }] };
+      else if (p) p.t = t;
+      else c.aim = null;
       S.seek(Math.max(0, t - c.shift));
     },
     rate(r) {
@@ -220,6 +223,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     leave: () => leave(c),
     pick(w, t) {
       remember(c, { [w]: t ? { id: t.id, lang: t.lang } : 0 });
+      if (w === 'b') own(c);
       if (!t) {
         c.turn[w]++;
         c[w] = null;
@@ -256,6 +260,12 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     hide(c);
   }
 
+  // 日本語の段が決まった(取れた・本人が選んだ)ので、自動の訳では上書きしない
+  function own(c) {
+    c.noJa = false;
+    c.yaku = null;
+  }
+
   // 候補を順にためし、取れたものを段に入れる
   async function fetchOne(c, w, cands) {
     const my = ++c.turn[w];
@@ -272,6 +282,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
           const r = await t.get();
           if (c !== cur || my !== c.turn[w]) return false;
           c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
+          if (w === 'b') own(c);
           show(c);
           if (w === 'a') needJa(c);
           return true;
@@ -284,6 +295,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       if (err && !rest) {
         note('字幕を取れない', { code: w, text: L.why });
         if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+        // 取り直しているあいだは、自動の訳でしのぐ
+        if (w === 'b' && base(cands[0].lang) === 'ja') {
+          c.noJa = true;
+          needJa(c);
+        }
       }
     }
     return false;
@@ -311,10 +327,6 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const [ra, rb] = await Promise.all([a, b]);
     if (c !== cur || !c.ui) return;
     if (!ra && !rb && !p.a.length && !p.b.length) c.ui.toast('この作品には、英語と日本語の字幕がありません', 3200);
-    else if (ra && rb === false) {
-      c.noJa = true;
-      needJa(c);
-    }
     if (ra) setTimeout(() => c === cur && c.ui && vid && !vid.paused && note('見られた'), 6000);
   }
 
@@ -354,7 +366,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   }
   function paintJa(c) {
     const Y = c.yaku;
-    if (c !== cur || !c.ui || Y.of !== c.a) return;
+    if (c !== cur || !c.ui || !Y || Y.of !== c.a) return;
     const good = Y.units.map((u, i) => (Y.ja[i] ? { s: u.s, e: u.e, t: Y.ja[i] } : null)).filter(Boolean);
     let j = 0;
     const rest = Y.rough.filter((r) => {

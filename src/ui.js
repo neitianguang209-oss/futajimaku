@@ -443,7 +443,9 @@ svg .f { fill: currentColor; }
     }
 
     /* ----- 画面をさわる ----- */
-    // iPhone は、2回つづけて押すのを「拡大」とみなして click を届けないことがあるので、指の上げ下げを直接見て数える
+    // iPhone は、2回つづけて押すのを「拡大」とみなしたり、あとから click を作って届けたり(指を離した瞬間に出たボタンが押されてしまう)する。
+    // どちらも止めて、指の上げ下げを直接見て数える
+    for (const n of ['touchstart', 'touchend']) touch.addEventListener(n, (e) => e.cancelable && e.preventDefault(), { passive: false });
     let zoom = 1; // 1ポイントが、ページの中で何 px か
     let last = { t: 0, x: 0 };
     let down = null;

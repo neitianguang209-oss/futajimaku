@@ -23,7 +23,7 @@ concurrency:
 # 置き場が非公開の間は、無料で使える時間に限りがある。送っただけでは動かさず、頼んだときだけ動かす
 jobs:
   test:
-    name: 確かめる ${{ matrix.on }}
+    name: 確かめる ${{ matrix.name }}
     if: ${{ inputs.what == 'test' || (github.event_name == 'push' && !github.event.repository.private) }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
@@ -31,7 +31,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: ${{ fromJSON(github.event.repository.private && '["macos-26"]' || '["macos-26", "xcode-27"]') }}
+        # 早く終わるように、台を分けて同時に走らせる(非公開の間は1台だけ)
+        include: ${{ fromJSON(github.event.repository.private && '[{"name":"iphone","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix test3Prime test4Parts"}]' || '[{"name":"iphone-1","on":"macos-26","dev":"iPhone","only":"test1Home test2Netflix"},{"name":"iphone-2","on":"macos-26","dev":"iPhone","only":"test0Yubi test3Prime test4Parts test5YouTube test6Sites"},{"name":"ipad","on":"macos-26","dev":"iPad","only":"test1Home test2Netflix"},{"name":"ios27","on":"xcode-27","dev":"iPhone","only":"test0Yubi test2Netflix"}]') }}
     defaults:
       run:
         working-directory: ios
@@ -43,30 +44,22 @@ jobs:
           mkdir -p out
           xcodebuild -version | tee out/xcode.txt
           pick() { xcrun simctl list devices available | grep -E "^ +$1" | grep -oE '[0-9A-F-]{36}' | tail -1; }
-          PHONE=$(pick "iPhone [0-9]+ Pro \("); [ -n "$PHONE" ] || PHONE=$(pick iPhone)
-          PAD=$(pick iPad)
-          echo "PHONE=$PHONE" >> "$GITHUB_ENV"; echo "PAD=$PAD" >> "$GITHUB_ENV"
-          xcrun simctl list devices available | grep -E "$PHONE|$PAD" | tee -a out/xcode.txt
-          (xcrun simctl boot "$PHONE" || true)
-          xcodebuild build-for-testing -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PHONE" \
+          DEV=""
+          [ "${{ matrix.dev }}" = iPad ] || DEV=$(pick "iPhone [0-9]+ Pro \(")
+          [ -n "$DEV" ] || DEV=$(pick "${{ matrix.dev }}")
+          echo "DEV=$DEV" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$DEV" | tee -a out/xcode.txt
+          (xcrun simctl boot "$DEV" || true)
+          xcodebuild build-for-testing -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$DEV" \
             -derivedDataPath build SWIFT_ACTIVE_COMPILATION_CONDITIONS=SELFTEST > out/build.log 2>&1 || { grep -E "error:" out/build.log | sort -u; tail -5 out/build.log; exit 1; }
           grep -E "warning:" out/build.log | grep -v appintents | sort -u | head -40 || true
-      - name: iPhone で動かす
+      - name: 動かす
         run: |
-          xcrun simctl bootstatus "$PHONE" -b > /dev/null
-          xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PHONE" \
-            -derivedDataPath build -resultBundlePath build/phone.xcresult > out/phone.log 2>&1 && OK=1 || OK=0
-          cat out/phone/result.txt || tail -40 out/phone.log
-          [ "$OK" = 1 ]
-      - name: iPad で動かす
-        if: ${{ !cancelled() && env.PAD != '' }}
-        run: |
-          xcrun simctl shutdown all || true
-          xcrun simctl boot "$PAD"; xcrun simctl bootstatus "$PAD" -b > /dev/null
-          xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$PAD" \
-            -derivedDataPath build -resultBundlePath build/pad.xcresult \
-            -only-testing:FutajimakuUITests/FlowTests/test1Home -only-testing:FutajimakuUITests/FlowTests/test2Netflix > out/pad.log 2>&1 && OK=1 || OK=0
-          cat out/pad/result.txt || tail -40 out/pad.log
+          xcrun simctl bootstatus "$DEV" -b > /dev/null
+          ONLY=""; for t in ${{ matrix.only }}; do ONLY="$ONLY -only-testing:FutajimakuUITests/FlowTests/$t"; done
+          xcodebuild test-without-building -project Futajimaku.xcodeproj -scheme Futajimaku -destination "platform=iOS Simulator,id=$DEV" \
+            -derivedDataPath build -resultBundlePath build/run.xcresult $ONLY > out/run.log 2>&1 && OK=1 || OK=0
+          cat out/*/result.txt || tail -40 out/run.log
           [ "$OK" = 1 ]
       - name: 写真と記録をまとめる
         if: ${{ !cancelled() }}
@@ -74,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: ${{ matrix.on }}
+          name: ${{ matrix.name }}
           path: ios/out.zip
           retention-days: 5
 

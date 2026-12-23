@@ -4,16 +4,27 @@ const o = { host: location.host, path: location.pathname, title: document.title,
 // 短い間だけ出る物(もう一度・ゆっくり・知らせ)を見のがさないよう、変わり目を順に控えておく
 if (!window.__ev) {
   const ev = (window.__ev = []);
+  const tips = (window.__tips = []);
   let last = {};
   let n = 0;
+  let heard = null;
   setInterval(() => {
     const c = window.FutaView && window.FutaView.cur;
     const u = c && c.ui;
     if (!u) return;
+    const sr = u.host.shadowRoot;
+    if (heard !== sr) {
+      heard = sr;
+      for (const k of ['pointerdown', 'pointerup', 'pointercancel', 'touchstart', 'touchend', 'touchcancel', 'click', 'dblclick']) sr.addEventListener(k, (e) => {
+        const p = e.changedTouches ? e.changedTouches[0] : e;
+        tips.push([Math.round(performance.now()), Math.round(e.timeStamp), k, (e.target && e.target.className && String(e.target.className.baseVal ?? e.target.className)) || e.target.nodeName, Math.round(p.clientX), Math.round(p.clientY), e.pointerId ?? p.identifier ?? '', e.isPrimary ?? '', e.touches ? e.touches.length : ''].join(' '));
+        if (tips.length > 30) tips.shift();
+      }, { capture: true, passive: true });
+    }
     const l = u.now.loop;
     const v = window.FutaView.site.video();
     const tip = u.host.shadowRoot.querySelector('.toast.on');
-    const now = { loop: l ? (l.ever ? 'くり返し' : l.slow ? 'ゆっくり' : '1回') : '', toast: tip ? tip.textContent : '', paused: !!(v && v.paused), rate: v ? v.playbackRate : 0 };
+    const now = { loop: l ? (l.ever ? 'くり返し' : l.slow ? 'ゆっくり' : '1回') : '', toast: tip ? tip.textContent : '', paused: !!(v && v.paused), rate: v ? v.playbackRate : 0, bars: !!sr.querySelector('.wrap.bars') };
     for (const k in now) if (now[k] !== last[k]) ev.push([++n, k, String(now[k])]);
     last = now;
     if (ev.length > 40) ev.splice(0, ev.length - 40);
@@ -79,5 +90,6 @@ if (V) {
   }
 } else if (document.body) buttons(document);
 o.ev = window.__ev;
+o.tips = window.__tips;
 Object.assign(o, { mse: typeof MediaSource, mms: typeof ManagedMediaSource, wmk: typeof WebKitMediaKeys, eme: typeof navigator.requestMediaKeySystemAccess, touch: navigator.maxTouchPoints, ua: navigator.userAgent, plat: navigator.platform, body: document.body ? document.body.innerText.replace(/\s+/g, ' ').slice(0, 500) : '' });
 return JSON.stringify(o);

@@ -116,6 +116,12 @@ NOTE これは読まない
   eq('2行にまたがる説明', C.noSfx('[soft music\nplaying] Hello.', 'en'), 'Hello.');
   eq('行の頭の説明', C.noSfx('- (sighs) Fine.\n- Good.', 'en'), '- Fine.\n- Good.');
   eq('話の中身の( )は残す', C.noSfx('It takes two (or three) days.', 'en'), 'It takes two (or three) days.');
+  eq('文のあとの説明', C.noSfx('Thank you. (Laughter) So today we begin.', 'en'), 'Thank you. So today we begin.');
+  eq('音符のあいだの説明', C.noSfx('♪ (upbeat music) ♪', 'en'), '');
+  eq('説明が続くとき', C.noSfx('(sighs) (door closes)', 'en'), '');
+  eq('名前のあとの説明', C.noSfx('JOHN: (laughing) Stop it!', 'en'), 'Stop it!');
+  eq('( )の中が文なら残す', C.noSfx('(I think\nhe knows.)', 'en'), '(I think\nhe knows.)');
+  eq('文の途中の( )は残す', C.noSfx('I love you (I really do).', 'en'), 'I love you (I really do).');
   eq('時刻は、名前とまちがえない', C.noSfx("IT'S 10:30", 'en'), "IT'S 10:30");
   eq('名前と様子', C.noSfx('JOHN (on phone): Hi.', 'en'), 'Hi.');
   const beep = C.wordsToCues(C.parseJson3({ events: [{ tStartMs: 0, dDurationMs: 4000, segs: [{ utf8: 'what' }, { utf8: ' the', tOffsetMs: 200 }, { utf8: ' [ __ ]', tOffsetMs: 400 }, { utf8: ' is', tOffsetMs: 600 }, { utf8: ' that?', tOffsetMs: 800 }] }] }).words, 'en');

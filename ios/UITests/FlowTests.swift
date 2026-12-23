@@ -84,7 +84,7 @@ final class FlowTests: XCTestCase {
         }
         let d = (try? JSONSerialization.data(withJSONObject: now.o, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "様子が読めない"
         FlowTests.fails += 1
-        log("× \(name) (写真 fail-\(FlowTests.fails))\n    \(d.prefix(2600))")
+        log("× \(name) (写真 fail-\(FlowTests.fails))\n    \(d.prefix(2600))\n    指 \(now.p["tips"] ?? "")")
         shot("fail-\(FlowTests.fails)")
         XCTFail(name)
         return false
@@ -135,8 +135,21 @@ final class FlowTests: XCTestCase {
 
     /// まん中を2回押して止める。帯は出たままになるので、あわてずに押せる
     private func hold() {
-        if !now.b("paused") { empty().doubleTap() } else if !now.b("bars") { empty().tap() }
-        see("まん中を2回押すと止まり、帯が出たままになる", 8) { $0.b("paused") && $0.b("bars") }
+        if now.b("paused") {
+            if !now.b("bars") { empty().tap() }
+        } else {
+            // 帯が出ると、押した所のすぐ下に大きな再生ボタンが来る。それが勝手に押されないかも、ここで確かめる
+            point(now.n("iw") * 0.5, now.n("ih") * (now.wide ? 0.43 : 0.5)).doubleTap()
+            pause(1)
+        }
+        if see("まん中を2回押すと止まり、帯が出たままになる", 8, { $0.b("paused") && $0.b("bars") }) { return }
+        // 2回押しがだめでも、残りの確かめは続ける
+        for _ in 0..<4 where !(now.b("paused") && now.b("bars")) {
+            if !now.b("bars") { empty().tap() }
+            pause(0.5)
+            if !now.b("paused"), let p = now.buttons["再生・一時停止"] { point(p[0], p[1]).tap() }
+            pause(0.8)
+        }
     }
 
     private func resume() {
@@ -261,6 +274,11 @@ final class FlowTests: XCTestCase {
         shot(name + "-word")
         press("閉じる")
         see("閉じると、続きから流れる", 8) { !$0.b("paused") && $0.s("card").isEmpty }
+        // 1回押すと帯が出る。流れているあいだは、しばらくすると消える
+        m = now.mark
+        empty().tap()
+        see("空いた所を1回押すと、帯が出る", 6) { $0.did("bars", "true", m) }
+        see("しばらくすると、帯が消える", 10) { !$0.b("bars") }
         // 2回つづけて押すと、前の文・次の文
         m = now.mark
         point(now.n("iw") * 0.8, now.n("ih") * 0.3).doubleTap()
@@ -296,6 +314,24 @@ final class FlowTests: XCTestCase {
         flow("pv")
         press("戻る")
         see("戻ると閉じる") { !$0.b("ui") && !$0.on("watching") }
+    }
+
+    /// 指の知らせが、ページへどう届くかの記録(形を少しずつ変えた場所を、2回押し・1回押しする)
+    func test0Yubi() {
+        start(["FUTA_PAGE": "test/yubi.html"])
+        let end = Date().addingTimeInterval(30)
+        while Date() < end, now.p["r"] == nil { pause(0.3) }
+        guard let r = now.p["r"] as? [String: Any], let at = r["at"] as? [[Double]] else { return XCTFail("試し用のページが出ない") }
+        let w = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        for p in at {
+            w.withOffset(CGVector(dx: p[0], dy: p[1])).doubleTap()
+            pause(1)
+            w.withOffset(CGVector(dx: p[0], dy: p[1])).tap()
+            pause(1)
+        }
+        pause(1)
+        log("・指の知らせ")
+        for x in (now.p["r"] as? [String: Any])?["log"] as? [String] ?? [] { log("    " + x) }
     }
 
     /// 部品だけの試験(パソコンで回しているのと同じ物)を、iPhone の中で回す

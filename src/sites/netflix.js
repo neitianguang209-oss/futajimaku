@@ -55,7 +55,7 @@
 
     // いま電波が届いているか。届いていなければ、あとで取り直してもらう
     const alive = () =>
-      fetch('/favicon.ico', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
+      fetch('/favicon.ico', { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
         if (!ok) throw Object.assign(new Error('電波が届いていません'), { net: true });
         return true;
       });

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>指の知らせ</title>
+<style>body { margin: 0; padding-top: 80px; font: 14px sans-serif; } .a { height: 70px; border-bottom: 1px solid #999; }</style></head>
+<body>
+<script>
+// 押した知らせがどう届くかの記録。形を少しずつ変えた場所を並べて、クラウドの iPhone(FlowTests の test0Yubi)で押してみる
+const log = [];
+const at = [];
+const PTR = ['pointerdown', 'pointerup', 'pointercancel'];
+const ALL = [...PTR, 'touchstart', 'touchend', 'touchcancel', 'click', 'dblclick'];
+function area(name, o) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const e = document.createElement('div');
+  (o.box ? host.attachShadow({ mode: 'open' }) : host).append(e);
+  host.className = 'a';
+  e.style.cssText = 'height:70px;touch-action:' + o.ta;
+  e.textContent = name;
+  if (o.stop) for (const k of ['touchstart', 'touchend']) e.addEventListener(k, (v) => v.cancelable && v.preventDefault(), { passive: false });
+  for (const k of o.on) e.addEventListener(k, (v) => log.push([name, k, Math.round(v.timeStamp), Math.round(performance.now()), v.pointerId ?? '', v.isPrimary ?? '', v.defaultPrevented].join(' ')), { passive: true });
+  at.push(host);
+}
+area('外・none・全部', { ta: 'none', on: ALL });
+area('外・none・pointerだけ', { ta: 'none', on: PTR });
+area('外・manipulation・pointerだけ', { ta: 'manipulation', on: PTR });
+area('箱・none・全部', { box: 1, ta: 'none', on: ALL });
+area('箱・none・止める', { box: 1, ta: 'none', on: ALL, stop: 1 });
+area('箱・manipulation・全部', { box: 1, ta: 'manipulation', on: ALL });
+setTimeout(() => (window.__r = { log, at: at.map((h) => { const r = h.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }) }), 1500);
+</script>
+</body></html>

@@ -69,7 +69,7 @@ final class SiteView: NSObject {
     }
 
     func again() {
-        if stuck { go(miss ?? want ?? service.home) } else { web.reload() }
+        if let u = miss ?? want { go(u) } else if stuck { go(service.home) } else { web.reload() }
     }
 
     /// 字幕の画面を見ている間は、ページそのものが動かないようにする
@@ -190,6 +190,7 @@ extension SiteView: WKNavigationDelegate {
 
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
         miss = nil
+        want = nil // 開けたので、頼んだ住所はもう要らない(次の「更新」は、いまのページを読み直す)
         shell?.trouble(false)
         shell?.watch(false) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く
     }

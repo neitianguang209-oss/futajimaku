@@ -150,6 +150,11 @@
     finger('pointerup', W * 0.5 + 90);
     await sleep(300);
     ok('なぞっただけなら、押したことにしない', $('.wrap').classList.contains('bars'), !was);
+    ok('指で押したあと、拡大も、後から届く click も起きない', ['touchstart', 'touchend'].map((n) => {
+      const e = new Event(n, { bubbles: true, cancelable: true, composed: true });
+      $('.touch').dispatchEvent(e);
+      return e.defaultPrevented;
+    }), [true, true]);
     ok('2回押しを、拡大に取られない(iPhone)', [...root.querySelectorAll('*')].filter((e) => e.tagName !== 'STYLE' && !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).length, 0);
 
     // 英だけ

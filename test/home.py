@@ -39,7 +39,8 @@ CLOUD = [
     {'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak? We are not ready | Bill Gates | TED', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 300, 'dur': 516, 'updated_at': '2099-01-01T00:00:00Z'},
 ]
 sent = []
-slow = {'load': 0, 'bad': False}  # 読み込みを待たせる秒数・送る分だけ失敗させる
+slow = {'load': 0, 'send': 0, 'bad': False}  # 読み込みを待たせる秒数・送る分を待たせる秒数・送る分だけ失敗させる
+gone = set()  # 裏側で消えた物(1つでも消したら、一覧から外して返す)
 
 
 def rpc(u, req):
@@ -51,10 +52,15 @@ def rpc(u, req):
     if b.get('p_key') != 'test-key':
         return 400, head, json.dumps({'message': 'bad key'})
     if b.get('p_action') == 'load':
+        r = json.dumps({'words': [w for w in WORDS if w['id'] not in gone], 'watch': CLOUD, 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
         time.sleep(slow['load'])
-        return 200, head, json.dumps({'words': WORDS, 'watch': CLOUD, 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
+        return 200, head, r
     if slow['bad']:
         return 503, head, '{}'
+    if slow['send']:
+        time.sleep(slow['send'])
+        if b['p_action'] == 'unsave':
+            gone.add(b['p_args']['id'])
     return 200, head, '{"ok":true}'
 
 
@@ -133,6 +139,24 @@ def main():
         WORDS.insert(0, keep)
         time.sleep(0.4)
         check('そのあと元に戻しても、二重にならない', n().count('give up') == 1, n())
+        # 続けて2つ消しているあいだに読み直しても、消した物は戻らない
+        WORDS[2]['known'] = False
+        t.js("futaShown()")
+        time.sleep(0.6)
+        many = t.js("document.querySelectorAll('.word').length")
+        slow.update(load=0.6, send=0.7)
+        t.js("futaShown()")
+        time.sleep(0.2)
+        t.js("document.querySelector('.word [aria-label=\"消す\"]').click()")
+        time.sleep(0.7)
+        t.js("document.querySelector('.word [aria-label=\"消す\"]').click()")
+        time.sleep(4.5)
+        check('続けて消した物が、戻ってこない', many == 3 and len(gone) == 2 and t.js("document.querySelectorAll('.word').length") == 1, [many, gone, n()])
+        gone.clear()
+        slow.update(load=0, send=0)
+        WORDS[2]['known'] = True
+        t.js("futaShown()")
+        time.sleep(0.6)
         # 届かなかったら、見た目も戻す
         slow['bad'] = True
         t.js("document.querySelector('.word [aria-label=\"覚えた\"]').click()")

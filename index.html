@@ -455,7 +455,7 @@ h2 .pill { margin-left: auto; }
   async function api(action, args) {
     let r;
     try {
-      r = await fetch(SB + '/rest/v1/rpc/futa_api', { method: 'POST', headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_key: key(), p_action: action, p_args: args || {} }) });
+      r = await fetch(SB + '/rest/v1/rpc/futa_api', { method: 'POST', headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_key: key(), p_action: action, p_args: args || {} }), signal: AbortSignal.timeout(15000) });
     } catch (e) {
       throw new Error('つながりませんでした');
     }
@@ -477,8 +477,8 @@ h2 .pill { margin-left: auto; }
     try {
       let j, n;
       do {
-        await sending;
         n = edits;
+        await sending;
         j = await api('load');
       } while (n !== edits); // 読み込みのあいだに変えたら、届いた一覧はもう古いので読み直す
       words = j.words || [];

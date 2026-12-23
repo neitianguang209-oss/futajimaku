@@ -251,6 +251,23 @@ def netflix_osoi_idou(b):
     return c
 
 
+def press(c, label, n=1, gap=150):
+    c.f("(() => { const b = [...FutaView.cur.ui.host.shadowRoot.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '%s' || x.textContent === '%s'); for (let i = 0; i < %d; i++) setTimeout(() => b.click(), i * %d); })()" % (label, label, n, gap))
+
+
+def netflix_renda(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=slow')
+    c.wait(READY)
+    c.f('FutaView.site.seek(31)')
+    c.wait('FutaView.site.video().currentTime > 30.5 ? 1 : 0')
+    time.sleep(0.5)
+    press(c, '次の文', 5, 250)  # 1つ目の移動が着いたあとも、続けて押している
+    time.sleep(2.4)
+    x = c.shown()
+    c.check('続けて5回押したら、5つ先の文へ', x[0] == 'This is line 15 of story 1.', [x, c.page('JSON.stringify(calls.filter((x) => x[0] === "seek"))')])
+    return c
+
+
 def netflix_okureru_tsugi(b):
     c = Case(b, 'https://www.netflix.com/watch/81000001')
     c.wait(READY)
@@ -293,6 +310,19 @@ def netflix_denpa(b):
     finally:
         fails.clear()
     c.check('電波が戻れば、自分で取り直す', c.wait(READY, 20), c.st())
+    return c
+
+
+def netflix_nihongo_denpa(b):
+    fails['T:2:0;1;ja'] = 503
+    try:
+        c = Case(b, 'https://www.netflix.com/watch/81000001')
+        c.check('日本語だけ取れないあいだは、自動の訳でしのぐ', c.wait("FutaView.cur && FutaView.cur.b && FutaView.cur.b.id === 'yaku' ? 1 : 0", 9), c.st())
+    finally:
+        fails.clear()
+    c.check('取れるようになったら、本物に替わる', c.wait("FutaView.cur.b && FutaView.cur.b.id !== 'yaku' ? 1 : 0", 20), c.st())
+    time.sleep(3)
+    c.check('そのあとも、本物のまま', c.st()['b'] == '日本語', c.st())
     return c
 
 
@@ -343,6 +373,20 @@ def netflix_nihongonashi(b):
     c.check('訳が、同じ時刻の英語の下に出る', c.shown()[1].startswith('訳「'), c.shown())
     n = json.loads(c.f("JSON.stringify(__named('cloud').map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
     c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 14 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
+    return c
+
+
+def netflix_erabu(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=noja')
+    c.wait("FutaView.cur && FutaView.cur.b && FutaView.cur.b.id === 'yaku' ? 1 : 0", 20)
+    press(c, '設定')
+    time.sleep(0.4)
+    press(c, 'なし')
+    time.sleep(0.4)
+    c.check('「なし」を選んだら、訳も消える', c.st()['b'] is None, c.st())
+    c.f('FutaView.site.seek(200)')
+    time.sleep(6)
+    c.check('先へ進んでも、訳は戻ってこない', c.st()['b'] is None and c.shown()[1] == '', [c.st(), c.shown()])
     return c
 
 
@@ -478,6 +522,24 @@ def prime_okure(b):
     c.wait('FutaView.link ? 1 : 0')
     c.page("document.getElementById('go').click()")
     c.check('一覧に字幕が無いときは、字幕だけ1回頼み直す', c.wait(READY, 15), c.st())
+    return c
+
+
+def prime_torinaoshi(b):
+    # サイトが出している字幕(ここでは日本語)は、時刻合わせのために裏で読む。電波で1回取り損ねても、また取りに行く
+    fails['ja-jp'] = 503
+    try:
+        c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=ads', "__native.start = { prefs: {}, picks: { t: {}, o: { en: { a: { lang: 'en' }, b: 0 } } }, has: [] };")
+        c.wait('FutaView.link ? 1 : 0')
+        c.page("localStorage.setItem('atvwebplayersdk_html5_previous_captions', JSON.stringify({ language: 'ja-jp', type: 'Subtitle', subtype: 'Dialog' })); document.getElementById('go').click()")
+        c.wait('FutaView.cur && FutaView.cur.ui && FutaView.cur.a ? 1 : 0', 15)
+        time.sleep(2)
+    finally:
+        fails.clear()
+    n = lambda: len([u for u in c.t.seen if 'ja-jp.ttml2' in u])
+    a = n()
+    time.sleep(6)
+    c.check('時刻合わせ用の字幕を、あとで取り直す', a > 0 and n() > a, [a, n(), c.st()])
     return c
 
 

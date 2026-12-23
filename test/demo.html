@@ -102,7 +102,8 @@ Are you serious?
   const env = {
     prefs: () => prefs,
     savePrefs: (p) => (prefs = p),
-    dict: async (w) => ({ word: FutaCore.lemmas(w)[1] || w, mean: { again: 'もう一度、また', meaning: '意味', giving: '与える' }[w] || '(見本の意味)…を理解する、解決する' }),
+    // 辞書は、いまのアプリにはまだ無い(?dict を付けると出る)
+    dict: q.has('dict') ? async (w) => ({ word: FutaCore.lemmas(w)[1] || w, mean: { again: 'もう一度、また', meaning: '意味', giving: '与える' }[w] || '(見本の意味)…を理解する、解決する' }) : null,
     explain: (x) => new Promise((ok) => setTimeout(() => ok({ word: /up/.test(x.word) ? 'bring up' : x.word, mean: '(話を)切り出す', note: '言いにくい話題を口に出すときの言い方。' }), 700)),
     save: async (x) => (__log.push('save ' + JSON.stringify(x)), { id: '1' }),
     unsave: async () => __log.push('unsave'),

@@ -386,9 +386,9 @@
   // 耳の不自由な人向けの説明([door opens]・(笑い声)・JOHN: など)を外す。セリフが残らなければ空
   function noSfx(t, lang) {
     const cjk = CJK.test(lang || '');
-    // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・文の終わりのあと・名前のあとにあるものだけ
+    // 説明は2行にまたがることがあるので、行に分ける前に外す。英語の ( ) は話の中身にも使うので、行の頭・文の終わりのあと・名前のあとにあって、中身が文になっていないものだけ
     t = t.replace(/\[[^\]]*\]|［[^］]*］/g, '');
-    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\([^)]*\)|(?<=[.?!…♪"”]\s*)\([^)]*\)$|\([^)]*\)(?=:)/gm, '$1');
+    t = cjk ? t.replace(/[（(][^）)]*[）)]/g, '') : t.replace(/^([-–—−]?\s*)\((?![^)]*[.?!]\))[^)]*\)|(?<=(?:[.?!…♪"”)]|[A-Z]:)\s*)\((?![^)]*[.?!]\))[^)]*\)|\([^)]*\)(?=:)/gm, '$1');
     const ls = t.split('\n').map((x) => {
       if (!cjk) x = x.replace(/^([-–—−]?\s*)[A-Z][A-Z0-9 .'’#&-]{1,24}:(?!\d)\s*/, '$1');
       x = x.replace(/[ \u3000]{2,}/g, ' ').trim();
@@ -1083,7 +1083,9 @@ svg .f { fill: currentColor; }
     }
 
     /* ----- 画面をさわる ----- */
-    // iPhone は、2回つづけて押すのを「拡大」とみなして click を届けないことがあるので、指の上げ下げを直接見て数える
+    // iPhone は、2回つづけて押すのを「拡大」とみなしたり、あとから click を作って届けたり(指を離した瞬間に出たボタンが押されてしまう)する。
+    // どちらも止めて、指の上げ下げを直接見て数える
+    for (const n of ['touchstart', 'touchend']) touch.addEventListener(n, (e) => e.cancelable && e.preventDefault(), { passive: false });
     let zoom = 1; // 1ポイントが、ページの中で何 px か
     let last = { t: 0, x: 0 };
     let down = null;
@@ -1935,7 +1937,7 @@ svg .f { fill: currentColor; }
 
     // いま電波が届いているか。届いていなければ、あとで取り直してもらう
     const alive = () =>
-      fetch('/favicon.ico', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
+      fetch('/favicon.ico', { method: 'HEAD', mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(5000) }).then((r) => r.status < 500, () => false).then((ok) => {
         if (!ok) throw Object.assign(new Error('電波が届いていません'), { net: true });
         return true;
       });
@@ -2332,8 +2334,10 @@ svg .f { fill: currentColor; }
       if (now.r && !sure && !near(f.v, now.r)) {
         // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
         const l = caps(now.r.list);
-        if (l !== now.eye) now.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch(() => {}));
-        now.eye = l;
+        const n = now;
+        // 電波のせいで取れなかったら、5秒おいてもう一度
+        if (l !== n.eye) n.r.list.filter((t) => lang0(t.lang) === l).forEach((t) => get(t).catch((e) => e.net && setTimeout(() => (n.eye = null), 5000)));
+        n.eye = l;
       }
       look();
       if (moved(f.v) > 20) far = true;
@@ -2677,7 +2681,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const t = raw(c);
       const a = c.aim;
       if (!a) return t;
-      const old = t > a.from - 0.3 && t < a.from + ((now() - a.at) / 1000) * 2 + 0.3; // まだ、頼む前の続きを流している
+      const old = a.old.some((x) => t > x.t - 0.3 && t < x.t + ((now() - x.at) / 1000) * 2 + 0.3); // まだ、頼む前の続きを流している
       if (!old || Math.abs(t - a.t) < a.near || now() - a.at > 5000) c.aim = null;
       return c.aim ? a.t : t;
     },
@@ -2686,9 +2690,12 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     play: () => S.play(),
     pause: () => S.pause(),
     seek(t) {
-      const from = raw(c);
+      const p = c.aim; // まだ着いていない、前の頼み(続けて押したときは、その行き先から数える)
+      const from = p ? p.t : raw(c);
       const d = Math.abs(from - t);
-      c.aim = d < 0.6 ? null : { t, from, at: now(), near: Math.min(0.7, d / 2) };
+      if (d >= 0.6) c.aim = { t, at: now(), near: Math.min(0.7, d / 2), old: [...(p ? p.old : []), { t: from, at: now() }] };
+      else if (p) p.t = t;
+      else c.aim = null;
       S.seek(Math.max(0, t - c.shift));
     },
     rate(r) {
@@ -2724,6 +2731,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     leave: () => leave(c),
     pick(w, t) {
       remember(c, { [w]: t ? { id: t.id, lang: t.lang } : 0 });
+      if (w === 'b') own(c);
       if (!t) {
         c.turn[w]++;
         c[w] = null;
@@ -2760,6 +2768,12 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     hide(c);
   }
 
+  // 日本語の段が決まった(取れた・本人が選んだ)ので、自動の訳では上書きしない
+  function own(c) {
+    c.noJa = false;
+    c.yaku = null;
+  }
+
   // 候補を順にためし、取れたものを段に入れる
   async function fetchOne(c, w, cands) {
     const my = ++c.turn[w];
@@ -2776,6 +2790,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
           const r = await t.get();
           if (c !== cur || my !== c.turn[w]) return false;
           c[w] = { id: t.id, lang: t.lang, label: t.label, cues: r.cues, auto: t.auto, rough: t.rough };
+          if (w === 'b') own(c);
           show(c);
           if (w === 'a') needJa(c);
           return true;
@@ -2788,6 +2803,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       if (err && !rest) {
         note('字幕を取れない', { code: w, text: L.why });
         if (c.ui) c.ui.toast((w === 'a' ? '上の段' : '日本語') + 'の字幕を取れませんでした', 2600);
+        // 取り直しているあいだは、自動の訳でしのぐ
+        if (w === 'b' && base(cands[0].lang) === 'ja') {
+          c.noJa = true;
+          needJa(c);
+        }
       }
     }
     return false;
@@ -2815,10 +2835,6 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const [ra, rb] = await Promise.all([a, b]);
     if (c !== cur || !c.ui) return;
     if (!ra && !rb && !p.a.length && !p.b.length) c.ui.toast('この作品には、英語と日本語の字幕がありません', 3200);
-    else if (ra && rb === false) {
-      c.noJa = true;
-      needJa(c);
-    }
     if (ra) setTimeout(() => c === cur && c.ui && vid && !vid.paused && note('見られた'), 6000);
   }
 
@@ -2858,7 +2874,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   }
   function paintJa(c) {
     const Y = c.yaku;
-    if (c !== cur || !c.ui || Y.of !== c.a) return;
+    if (c !== cur || !c.ui || !Y || Y.of !== c.a) return;
     const good = Y.units.map((u, i) => (Y.ja[i] ? { s: u.s, e: u.e, t: Y.ja[i] } : null)).filter(Boolean);
     let j = 0;
     const rest = Y.rough.filter((r) => {
