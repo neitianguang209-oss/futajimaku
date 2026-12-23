@@ -383,7 +383,7 @@ def netflix_nihongonashi(b):
     c.f('FutaView.site.seek(31)')
     time.sleep(1.5)
     c.check('訳が、同じ時刻の英語の下に出る', c.shown()[1].startswith('訳「'), c.shown())
-    n = json.loads(c.f("JSON.stringify(__named('cloud').map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
+    n = json.loads(c.f("JSON.stringify(__named('cloud').filter((x) => !x.body.to).map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
     c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 14 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
     return c
 
