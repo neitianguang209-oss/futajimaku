@@ -9,6 +9,11 @@ on:
         type: choice
         options: [test, app]
         default: test
+      dai:
+        description: どの台で(ふだんの台が混んで始まらないときは intel)
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
   push:
     branches: [main]
     paths: ['ios/**', 'app/**', 'test/pages/**', '.github/workflows/ios.yml']
@@ -25,7 +30,7 @@ jobs:
   test:
     name: 確かめる ${{ matrix.name }}
     if: ${{ inputs.what == 'test' || (github.event_name == 'push' && !github.event.repository.private) }}
-    runs-on: ${{ matrix.on }}
+    runs-on: ${{ matrix.on == 'macos-26' && inputs.dai || matrix.on }}
     timeout-minutes: 45
     continue-on-error: ${{ matrix.on == 'xcode-27' }} # 新しい iOS の台は混んでいて、始まらないことがある
     strategy:
@@ -74,7 +79,7 @@ jobs:
   app:
     name: 本番のアプリを作る
     if: ${{ inputs.what == 'app' || (github.event_name == 'push' && !github.event.repository.private) }}
-    runs-on: macos-26
+    runs-on: ${{ inputs.dai || 'macos-26' }}
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
