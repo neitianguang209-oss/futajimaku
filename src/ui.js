@@ -458,7 +458,7 @@ svg .f { fill: currentColor; }
     let single = 0;
     // 時間は2通り(指が動いた時刻・知らせが届いた時刻)ではかり、短いほうを使う。どちらかが当てにならなくても数えられるように
     const since = (o, t) => Math.min(Math.abs(t - o.t), performance.now() - o.a);
-    const press = (p, t) => (down = { t, a: performance.now(), x: p.clientX, y: p.clientY });
+    const press = (p, t) => (down = { id: p.identifier, t, a: performance.now(), x: p.clientX, y: p.clientY });
     const release = (p, t) => {
       const d = down;
       down = null;
@@ -467,8 +467,9 @@ svg .f { fill: currentColor; }
     };
     const drop1 = () => (down = null);
     const finger = (n, f) => touch.addEventListener(n, (e) => (e.cancelable && e.preventDefault(), f(e, e.changedTouches[0])), { passive: false });
-    finger('touchstart', (e, p) => (e.touches.length > 1 ? drop1() : press(p, e.timeStamp)));
-    finger('touchend', (e, p) => (e.touches.length ? drop1() : release(p, e.timeStamp)));
+    // 続けて触れた2本目は、つまむ動きとみて数えない。前から置いたままの指(横に持つ手の親指など)は、無かったことにする
+    finger('touchstart', (e, p) => (e.changedTouches.length > 1 || (down && since(down, e.timeStamp) < 600) ? drop1() : press(p, e.timeStamp)));
+    finger('touchend', (e, p) => down && down.id === p.identifier && release(p, e.timeStamp));
     touch.addEventListener('touchcancel', drop1);
     const mouse = (n, f) => touch.addEventListener(n, (e) => e.pointerType !== 'touch' && f(e));
     mouse('pointerdown', (e) => press(e, e.timeStamp));
