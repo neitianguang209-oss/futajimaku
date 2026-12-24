@@ -667,10 +667,11 @@ final class FlowTests: XCTestCase {
         see("設定が開く") { $0.s("panel") == "設定" }
         pause(0.6)
         if !photo.isEmpty { shot(photo) }
-        for _ in 0..<8 {
+        for _ in 0..<14 {
             if let p = now.buttons[label], p[1] < now.n("ih") * 0.9 { break }
             let x = now.n("iw") * (now.wide ? 0.75 : 0.5)
-            point(x, now.n("ih") * 0.86).press(forDuration: 0.05, thenDragTo: point(x, now.n("ih") * 0.56))
+            // 離す前に止める。勢いがつくと、遅い台では目当ての所を通りすぎる
+            point(x, now.n("ih") * 0.86).press(forDuration: 0.05, thenDragTo: point(x, now.n("ih") * 0.5), withVelocity: .slow, thenHoldForDuration: 0.3)
             pause(0.9)
         }
     }
