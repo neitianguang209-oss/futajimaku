@@ -1408,13 +1408,17 @@ svg .f { fill: currentColor; }
       if (barsOn()) bars(true, !ad.playing());
     }
 
+    let stepped = -1e9; // 前に送ったとき
     function step(d) {
       const t = timeNow();
+      // 次の文が始まった直後に「次へ」を押したら、その文の頭へ(1文とばさない)。続けて送っているときは、そのまま先へ
+      const late = d > 0 && performance.now() - stepped > 1200 ? t - heard() : 0;
+      stepped = performance.now();
       pressed.at = -1e9;
       endLoop();
       closeWord(false);
       if (!us.length) return ad.seek(Math.max(0, t + d * 5));
-      const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, t);
+      const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, late ? t - late - 0.15 : t);
       if (u) ad.seek(Math.max(0, u.s + (ad.playing() ? -0.1 : 0.05))); // 止めたまま送るときは、その文がすぐ読める所へ
       shown = '';
       if (barsOn()) bars(true, !ad.playing());
