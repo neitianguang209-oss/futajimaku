@@ -12,6 +12,7 @@ final class SiteView: NSObject {
     private var eye: NSKeyValueObservation?
     private var want: URL?
     private var miss: URL? // 開けなかった住所。「もう一度ためす」は、ここを開く
+    private var turns = 0 // 住所を頼んだ回数(待っているあいだに、本人が別の所を開いたかを見分ける)
     private var here: [String: Any]? // いま見ている動画と、見ている所(台本が15秒ごとに知らせる)
 
     init(_ s: Service, _ shell: Shell) {
@@ -58,6 +59,7 @@ final class SiteView: NSObject {
     var stuck: Bool { miss != nil || web.url == nil || web.url?.scheme == "about" }
 
     func go(_ url: URL) {
+        turns += 1
         want = url
         miss = nil
         #if SELFTEST
@@ -229,14 +231,24 @@ extension SiteView: WKNavigationDelegate {
 
     // 端末の都合で中身が止められたら(長く裏に置いたあとなど)、開き直す。見ている途中だったら、その続きから。続けて起きるときは、本人に任せる
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
-        let next = shell?.watching == true ? scene : nil
+        // 開ききる前に止められたときは、頼まれた住所を開き直す(まだ何も開けていないページは、読み直しても真っ白のまま)
+        let next = shell?.watching == true ? scene : want
         shell?.watch(false, next: true)
         falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
         Log.add("落ちた", ["service": service.rawValue, "n": falls.count, "t": here?["t"] ?? 0])
         if falls.count > 3 {
-            miss = next // 「もう一度ためす」で、見ていた所から開く
+            miss = next // 「もう一度ためす」で、見ていた所や、頼まれた住所を開く
             shell?.trouble(true)
-        } else if let next { go(next) } else { w.reload() }
+            return
+        }
+        // 裏から戻った直後なら、新しい台本が届くのを少し待ってから開き直す(先に開くと、1つ前の版のまま見ることになる)
+        want = next
+        let n = turns
+        Task { [weak self] in
+            await Scripts.shared.soon(3)
+            guard let self, self.turns == n, self.web.navigationDelegate != nil else { return }
+            if let next { self.go(next) } else { self.web.reload() }
+        }
     }
 
     /// 見ている所から開く住所。読み直すだけだと、プライムは作品のページに戻り、ほかは開いたときの場所からになることがある

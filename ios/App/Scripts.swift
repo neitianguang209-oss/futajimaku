@@ -20,7 +20,7 @@ final class Scripts {
     private(set) var pack = Pack()
     private let dir: URL
     private var last = Date.distantPast
-    private var busy = false
+    private var job: Task<Bool, Never>? // いま取り込んでいる仕事
 
     private init() {
         let fm = FileManager.default
@@ -65,9 +65,23 @@ final class Scripts {
     /// 新しい版があれば取り込む(次にページを開いたときから効く)。返すのは、いちばん新しい中身だと確かめられたか
     @discardableResult
     func refresh(force: Bool = false) async -> Bool {
-        if busy || (!force && Date().timeIntervalSince(last) < 900) { return false }
-        busy = true
-        defer { busy = false }
+        if let job { return await job.value } // ちょうど取り込んでいる途中なら、その結果を待つ
+        if !force && Date().timeIntervalSince(last) < 900 { return false }
+        let j = Task { await take() }
+        job = j
+        let ok = await j.value
+        job = nil
+        return ok
+    }
+
+    /// 新しい版が届くところなら、それを少しだけ待つ(長くても sec 秒)
+    func soon(_ sec: Double) async {
+        Task { await refresh() }
+        let end = Date().addingTimeInterval(sec)
+        repeat { try? await Task.sleep(nanoseconds: 100_000_000) } while job != nil && Date() < end
+    }
+
+    private func take() async -> Bool {
         guard let d = await fetch("manifest.json", String(Int(Date().timeIntervalSince1970 / 60))), let m = try? JSONDecoder().decode(Manifest.self, from: d) else { return false }
         last = Date()
         guard m.need <= Scripts.level, m.ver > pack.ver else { return m.need <= Scripts.level }

@@ -30,6 +30,7 @@ final class FlowTests: XCTestCase {
     // MARK: 道具
 
     private func start(_ env: [String: String]) {
+        if app != nil { app.terminate() } // 前のアプリが動いたままだと、消した様子をもう一度書いてしまい、前の画面の様子を読むことになる
         for f in [file, cmd] { try? FileManager.default.removeItem(atPath: f) }
         app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
@@ -444,6 +445,13 @@ final class FlowTests: XCTestCase {
             log("・読み込みの動き:\n    " + (now.o["loads"] as? [String] ?? []).suffix(12).joined(separator: "\n    ") + "\n    記録: \(now.o["logs"] ?? "")")
             shot("fukki-\(name == "Netflix" ? "nf" : "pv")")
         }
+        // 開ききる前に止められたとき(読み直すだけだと、真っ白のままになる)
+        start(["FUTA_FAKE": "1", "FUTA_USED": "prime", "FUTA_OPEN": "https://www.netflix.com/watch/81000001"])
+        guard see("Netflix: 開いている途中", 60, { $0.i("pid") > 0 && $0.on("atSite") }) else { return }
+        let (pid, early) = (now.i("pid"), !now.ready)
+        tell("drop", quick: true)
+        see("開ききる前に止められても、ひとりでに開き直す(字幕が出る前に止めた: \(early))", 90) { $0.i("pid") > 0 && $0.i("pid") != pid && $0.ready && $0.full }
+        log("・読み込みの動き:\n    " + (now.o["loads"] as? [String] ?? []).suffix(12).joined(separator: "\n    "))
     }
 
     /// 指の知らせが、ページへどう届くかの記録(形を少しずつ変えた場所を、2回押し・1回押しする)
