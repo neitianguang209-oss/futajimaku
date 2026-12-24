@@ -172,7 +172,8 @@
   }
 
   const CJK = /^(ja|zh|yue)/;
-  const END = /[.?!…。？！♪]["'”’)\]」』）]*$/;
+  // 「--」「—」で切れるのは、言いかけてさえぎられたセリフ。次の人の文とつなげない
+  const END = /(?:[.?!…。？！♪]|--|[—–])["'”’)\]」』）]*$/;
   const ABBR = /^(?:mr|mrs|ms|dr|st|vs|etc|jr|sr|prof|gen|sgt|lt|[a-z])\.$/i;
   // この語の前で切ると読みやすい
   const JOINT = /^(?:and|but|so|because|that|which|who|when|where|while|if|or|then|to|in|on|at|for|with|from|about|as|than|of)$/i;
@@ -281,6 +282,9 @@
   const KO_ROLE = /^(?:남자|여자|소년|소녀|아이|남자아이|여자아이|노인|경찰|의사|간호사|기자|앵커|손님|직원|선생님|함께|모두|일동|내레이션)\s?\d*$/;
   const KO_NOISE = /(?: - |다$|음$|소리$|웃음|재채기|기침|한숨|비명|박수|음악|효과음|며$|말투로$|♪)/;
 
+  // 話し方・聞こえ方・場面の説明(ON PHONE・IN UNISON・QUIETLY・DEEP VOICE)。全部大文字の字幕では、名前と同じ形になる
+  const HOW = /^(?:on|over|under|in|to|with|as|no|at|off)\s|\b(?:voice|accent|breath|unison|audio|narration|voiceover|flashback|credits|theme|pause|beat|muffled|distorted|slurred|deadpan|subtitled|translated|high-pitched|heartbeat|horn|tone|breaks|squeals?|mimics|imitates)\b|^(?:[a-z]+(?:ing|ed|ful|less|ous|ic|ent|ant|ive|ish|[ai]b)ly|[a-z]{2,}ally|quietly|softly|loudly|slowly|quickly|calmly|weakly|hoarsely|angrily|happily|sleepily|wearily|sadly|gently|firmly|faintly|warmly|coldly|dryly|flatly|harshly|sternly)$/i;
+
   const AGE = /^(?:(?:young|old|older|little|teen|adult|real|fake) )+(?=[A-Z])/i; // young Sam
 
   // かっこの中身は何か。'name'=名前、'role'=名前の無い人、''=音の説明など
@@ -296,7 +300,7 @@
     if (PERSON.test(x)) return 'role';
     x = x.replace(AGE, '');
     if (/^[A-Z]\S*ing$/i.test(x)) return /^[A-Z]/.test(x) && !DOING.test(x) ? 'name' : '';
-    if (NOISE.test(x) || !/^[A-Z]/.test(x)) return '';
+    if (NOISE.test(x) || HOW.test(x) || !/^[A-Z]/.test(x)) return '';
     const n = x.replace(/,? (?:on|over|through|via|in|from) .+$/, '');
     return /^[A-Z]\S*(?:(?: |, | and | & )(?:[A-Z]\S*|\d+|de|van|von|da|the|and)){0,4}$/.test(n) ? 'name' : '';
   }
@@ -490,12 +494,12 @@
 
   /* ---------- くり返しの単位 ---------- */
 
-  // 何枚かに分かれた1つの文を、まとめて1つにする
-  function units(cues, lang) {
+  // 何枚かに分かれた1つの文を、まとめて1つにする。from は、句点の付き方を見る字幕(やさしい英語に替えた分で、見立てが変わらないように)
+  function units(cues, lang, from = cues) {
     const out = [];
     let u = null;
     // 句点を付けない字幕(日本語・韓国語や、句読点の無い自動字幕)は、1枚を1つの文とみなす
-    const solo = /^(ja|zh|yue|ko)/.test(lang || '') || (cues.length > 8 && cues.filter((c) => END.test(c.t)).length < cues.length * 0.2);
+    const solo = /^(ja|zh|yue|ko)/.test(lang || '') || (from.length > 8 && from.filter((c) => END.test(c.t)).length < from.length * 0.2);
     cues.forEach((c, i) => {
       const n = cues[i + 1];
       if (!u) u = { i, j: i, s: c.s, e: c.e };

@@ -15,6 +15,23 @@ enum Demo {
     private static var n = 0
     private static var since: Date?
     private static var bare = false // YouTube を、1行だけのページにする(合図で開いたとき)
+    private static var began = Date.distantPast // 見始めた時
+    private static var seen = false
+    private static var zooms: [[Double]] = [] // 見始めてからの、ページの倍率の変わり目 [ミリ秒, 倍率, いちばん小さい倍率, 中身の幅, 枠の幅, 位置x, 位置y]
+
+    private static func zoom(_ s: Shell) {
+        guard let web = s.site?.web else { return }
+        if s.watching != seen {
+            seen = s.watching
+            if seen { (began, zooms) = (Date(), []) }
+        }
+        guard seen else { return }
+        let v = web.scrollView
+        let x = [v.zoomScale, v.minimumZoomScale, v.contentSize.width, web.frame.width, v.contentOffset.x, v.contentOffset.y].map { (Double($0) * 1000).rounded() / 1000 }
+        if let l = zooms.last, Array(l.dropFirst()) == x { return }
+        zooms.append([(Date().timeIntervalSince(began) * 1000).rounded()] + x)
+        if zooms.count > 60 { zooms.removeFirst() }
+    }
 
     private static func file(_ name: String) -> String { (try? String(contentsOfFile: root + "/test/pages/" + name, encoding: .utf8)) ?? "" }
 
@@ -80,6 +97,7 @@ enum Demo {
             s.open(k, u)
         }
         Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { if let shell { zoom(shell) } } }
     }
 
     private static func tick() {
@@ -106,6 +124,7 @@ enum Demo {
         o["look"] = Keep.shared.look.rawValue
         o["light"] = web.traitCollection.userInterfaceStyle == .light
         o["tone"] = [tone(rail), tone(shell.view)]
+        o["zooms"] = zooms
         let write = {
             since = nil
             guard JSONSerialization.isValidJSONObject(o), let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }

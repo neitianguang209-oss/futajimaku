@@ -26,6 +26,7 @@
   };
   const saved = [];
   let slow = null; // 説明を待たせるとき
+  let how = '(いまの様子)';
   const env = {
     prefs: () => prefs, savePrefs: (p) => (prefs = p),
     dict: async (w) => (w === 'bring' ? { word: 'bring', mean: '持ってくる' } : null),
@@ -33,7 +34,7 @@
     save: async (x) => (saved.push(x), { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
     native: (n) => n === 'buzz' || log.push('native ' + n), has: () => false, leave: () => log.push('leave'),
     pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), rest: (v) => log.push('rest ' + v),
-    whoNow: () => '(いまの様子)', easy: () => log.push('easy'),
+    whoNow: () => how, easy: () => log.push('easy'), easyNow: () => how,
   };
   const ui = FutaUI(ad, env);
   const a = { id: 'en', lang: 'en', label: '英語', cues: FutaCore.parseVtt(EN) };
@@ -366,7 +367,7 @@
     ok('見た目', [$('.wrap').classList.contains('box'), prefs.look], [true, 'box']);
     const set = (h) => [...root.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === h);
     ok('設定の見出しも、2回押しで拡大しない', [...root.querySelectorAll('.panel *')].filter((e) => !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).map((e) => e.tagName), []);
-    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['字の大きさ', '字の見た目', '字の高さ', 'だれのセリフか', '英語のむずかしさ', '明るさ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
+    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['英語のむずかしさ', 'だれのセリフか', '明るさ', '字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
     set('下の段').querySelectorAll('button')[2].click();
     ok('下の段を「なし」に', take(), 'pick b null');
     set('声').querySelectorAll('button')[1].click();
@@ -594,6 +595,98 @@
     btn('設定').click();
     ok('英語でないときは、むずかしさを出さない', !!set('英語のむずかしさ'), false);
     shut();
+
+    // 見直しで見つかった所
+    prefs.easy = 0;
+    ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
+    ui.setWho({ cast, at: said });
+    const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    const gap = async (f) => {
+      go(4);
+      T.play = false;
+      $('.wrap').classList.contains('bars') || tap(480, 60);
+      await sleep(420); // 帯が出きって、字幕が上がりきるまで
+      f();
+      await sleep(420);
+      const [c, l] = [$('.card').getBoundingClientRect(), $('.subs').getBoundingClientRect()];
+      shut();
+      return Math.round(l.top - c.bottom);
+    };
+    const far = [await gap(() => root.querySelector('.nm').click()), await gap(() => root.querySelector('.w').click())];
+    ok('帯が出ているときに押しても、カードは字幕のすぐ上に出る(名前・単語)', far.every((x) => x >= 0 && x < 16), true);
+    go(13.5);
+    root.querySelector('.nm').click();
+    ok('AI が当てた役目を、字幕に書いてあるとは言わない', [$('.card h3').textContent, /^AI が台本から/.test($('.card .tip').textContent)], ['店員', true]);
+    shut();
+    go(6.5);
+    ui.setWho(null);
+    ok('名札だけなら、字幕に書いてあると言う', (root.querySelector('.nm').click(), $('.card .tip').textContent), '字幕に書いてある名前です。');
+    shut();
+    // セリフの中に出てきた人の名前
+    const M = [{ s: 1, e: 3, t: 'Where did Dana go?' }, { s: 4, e: 6, t: 'With Mr. Carter.' }, { s: 7, e: 9, t: "That's John's car. The King knows." }];
+    ui.setSubs({ ...a, cues: M }, null);
+    ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 }, '2|0': { c: 2 } } });
+    const about = async (t, w) => {
+      go(t);
+      [...root.querySelectorAll('.line .w')].find((x) => x.textContent.startsWith(w)).click();
+      await sleep(20);
+      const r = [...root.querySelectorAll('.card .pp b')].map((x) => x.textContent).join();
+      shut();
+      return r;
+    };
+    ok('まだ話していない人のことは、教えない', await about(2, 'Dana'), '');
+    ok('もう話した人の名前を押すと、どんな人かも出る(姓・’s つき)', [await about(5, 'Carter'), await about(8, 'John'), await about(8, 'car'), await about(8, 'King')], ['ジョン', 'ジョン', '', '']);
+    // 名札だけで2人に分けた1枚と、やさしい英語
+    const R = [{ s: 1, e: 4, t: 'JOHN: Could you elaborate on that?\nMARY: I would rather not.' }];
+    const names = (l) => (btn('設定').click(), btn(l).click(), shut());
+    names('出さない');
+    ui.setSubs({ ...a, cues: R }, null);
+    ui.setEasy({ '0|0': { j: 0, t: 'Can you tell me more?' } });
+    go(2);
+    ok('名前を出さなくても、2人めのセリフが消えない', la(), '- Can you tell me more?元\n- I would rather not.');
+    names('出す');
+    ui.setSubs({ ...a, cues: R }, null);
+    ui.setEasy({ '0|0': { j: 0, t: 'Can you tell me more?' } });
+    go(2);
+    ok('名前を出すときも同じ', la(), '（John）Can you tell me more?元\n（Mary）I would rather not.');
+    // 「元」は、見た目より広い所で押せる
+    ui.setSubs({ ...a, cues: H }, null);
+    ui.setEasy(easy);
+    go(2);
+    const wr = $('.was').getBoundingClientRect();
+    const hit = (x, y) => root.elementFromPoint(x, y) === $('.was');
+    ok('「元」のまわりも押せる', [hit(wr.right + 10, wr.top + 8), hit(wr.left + 8, wr.bottom + 5), hit(wr.left + 8, wr.top - 5)], [true, true, true]);
+    // 自動字幕に、やさしい文(句点つき)が混ざっても、文の区切り(「もう一度」の戻り先・一覧の行)は変わらない
+    const V = Array.from({ length: 12 }, (_, i) => ({ s: i * 2 + 0.5, e: i * 2 + 2.4, t: 'and then we go ' + i }));
+    ui.setSubs({ ...a, auto: true, cues: V }, null);
+    const lines = () => {
+      btn('字幕の一覧').click();
+      const n = root.querySelectorAll('.panel.on .row').length;
+      shut();
+      return n;
+    };
+    const b1 = lines();
+    ui.setEasy(Object.fromEntries([0, 2, 4, 6, 8].map((i) => [i + '|0', { j: i, t: 'We go there.' }])));
+    ok('やさしい文が届いても、文の区切りは同じ', [b1, lines()], [12, 12]);
+    // 設定の「いまの様子」
+    ui.setSubs(a, b);
+    ui.setWho({ cast, at: {} });
+    how = '(読んでいる所)';
+    btn('設定').click();
+    take();
+    btn('高校くらい').click();
+    const said1 = $('.toast').textContent;
+    ok('むずかしさを選ぶと、すぐ知らせる', [said1, prefs.easy], ['やさしい英語を作っています。できた所から変わります', 1]);
+    how = '(終わった)';
+    ui.fresh();
+    ok('設定を開いたままでも、いまの様子が変わる', ['英語のむずかしさ', 'だれのセリフか'].map((x) => set(x).querySelector('p').textContent.slice(-6)), ['(終わった)', '(終わった)']);
+    set('英語のむずかしさ').querySelector('button').click();
+    // 横に持つと、右の親指は画面の端に来る。そこも、送れる箱の中
+    await sleep(400);
+    const pan = $('.panel.on').getBoundingClientRect();
+    ok('設定は、右の端に指を置いても送れる', [pan.right - 3, pan.left + 3].map((x) => (root.elementFromPoint(x, pan.top + pan.height * 0.6) || root.host).closest('.body') !== null), [true, true]);
+    shut();
+    how = '(いまの様子)';
 
     // 単語の案内は、まだ押したことが無い人にだけ
     const U2 = FutaUI(ad, { ...env, prefs: () => ({ hint: 0 }), savePrefs: (p) => log.push('hint ' + p.hint) });

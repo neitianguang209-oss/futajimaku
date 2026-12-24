@@ -135,7 +135,8 @@ svg .f { fill: currentColor; }
 .w.sel { background: var(--accent); color: #1a1408; text-shadow: none; }
 /* だれのセリフか。セリフの左に(名前)。押す所は、字より上下に広くとる */
 .nm { display: inline-block; font-size: .74em; line-height: 1.2; padding: .46em .1em; margin: -.46em .12em -.46em -.2em; color: var(--c, #e9e9e9); cursor: pointer; white-space: nowrap; font-feature-settings: 'palt'; }
-.was { display: inline-block; font-size: .5em; font-weight: 700; line-height: 1; padding: .62em .95em; margin: -.3em 0 -.3em .8em; border-radius: 9em; background: rgba(0,0,0,.5); color: rgba(255,255,255,.86); text-shadow: none; vertical-align: .22em; }
+.was { display: inline-block; font-size: .5em; font-weight: 700; line-height: 1; padding: .62em .95em; margin: -.3em 0 -.3em .8em; border-radius: 9em; background: rgba(0,0,0,.5); color: rgba(255,255,255,.86); text-shadow: none; vertical-align: .22em; position: relative; }
+.was::after { content: ''; position: absolute; inset: -9px -14px -9px -7px; }
 .hide { display: inline-flex; align-items: center; gap: .4em; font-size: .62em; font-weight: 600; padding: .32em .95em; border-radius: 9em; background: rgba(0,0,0,.46); color: rgba(255,255,255,.78); pointer-events: auto; min-height: 30px; }
 .hide::before { content: ''; width: .5em; height: .5em; border-radius: 50%; background: var(--accent); }
 .just { opacity: .78; }
@@ -207,12 +208,13 @@ svg .f { fill: currentColor; }
 .card .say .w { padding: .1em .02em; margin: 0 -.02em; border-bottom: 1px dotted var(--mk); border-radius: 0; }
 
 /* 設定・字幕の一覧 */
-.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: var(--pan); color: var(--ink); display: none; flex-direction: column; padding: var(--t) var(--r) 0 16px; }
+.panel { position: absolute; top: 0; bottom: 0; right: 0; width: min(400px, 62%); background: var(--pan); color: var(--ink); display: none; flex-direction: column; padding-top: var(--t); }
 .panel.on { display: flex; animation: in .2s ease; }
 @keyframes in { from { transform: translateX(40px); } }
-.panel .ph { display: flex; align-items: center; font-size: 16px; font-weight: 800; flex: none; }
+.panel .ph { display: flex; align-items: center; font-size: 16px; font-weight: 800; flex: none; padding: 0 var(--r) 0 16px; }
 .panel .ph span { flex: 1; }
-.panel .body { flex: 1; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: calc(var(--b) + 14px); }
+/* 横に持つと、右の親指は画面の端(カメラの穴をよける余白)に来る。そこでも送れるように、余白は送る箱の中に入れる */
+.panel .body { flex: 1; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 0 var(--r) calc(var(--b) + 14px) 16px; }
 .set { padding: 10px 0 12px; border-bottom: 1px solid var(--rule); }
 .set:last-child { border: 0; }
 .set h4 { all: unset; touch-action: manipulation; display: block; font-size: 12px; font-weight: 700; opacity: .7; margin-bottom: 7px; }
@@ -248,7 +250,8 @@ svg .f { fill: currentColor; }
   .top { flex-wrap: wrap; row-gap: 2px; }
   .top .name { flex: 1 1 96px; }
   .top .seg { order: 9; margin: 0 auto; }
-  .panel { width: 100%; top: auto; height: 62%; border-radius: 18px 18px 0 0; padding-left: 18px; padding-right: 18px; }
+  .panel { width: 100%; top: auto; height: 62%; border-radius: 18px 18px 0 0; }
+  .panel .ph, .panel .body { padding-left: 18px; padding-right: 18px; }
   @keyframes in { from { transform: translateY(40px); } }
 }
 
@@ -688,7 +691,7 @@ svg .f { fill: currentColor; }
       if (x.tag) return byTag(x);
       const m = W && W.at[o + '|' + x.k];
       if (!m) return null;
-      if (typeof m.c === 'string') return { name: m.c, p: null, q: m.q, c: '' };
+      if (typeof m.c === 'string') return { name: m.c, p: null, q: m.q, c: '', ai: true };
       const p = W.cast[m.c - 1];
       return p ? named(p.name, p, m.q) : null;
     }
@@ -783,10 +786,12 @@ svg .f { fill: currentColor; }
       const here = el('p', 'h wait', '考えています…');
       const kids = [el('div', 'hd', h, button('ib', '発音を聞く', () => speak(text, info.a && info.a.lang), icon('sound')), env.native && env.has && env.has('book') ? button('ib', '辞書', () => env.native('book', { word: text }), icon('book')) : null, star, button('ib', '閉じる', () => closeWord(true), icon('close'))), quick];
       if (env.explain) kids.push(here);
+      const man = named1(text);
+      if (man) kids.push(person(man));
       card.replaceChildren(...kids);
+      bars(false);
       placeCard();
       card.classList.add('on');
-      bars(false);
       Promise.resolve(env.dict ? env.dict(text, lang) : null)
         .catch(() => null)
         .then((d) => {
@@ -820,9 +825,9 @@ svg .f { fill: currentColor; }
     function openCard(title, small, ...kids) {
       seq++;
       card.replaceChildren(el('div', 'hd', el('h3', '', title, small ? el('small', '', small) : null), button('ib', '閉じる', () => closeWord(true), icon('close'))), ...kids.filter(Boolean));
+      bars(false);
       mark();
       card.classList.add('on');
-      bars(false);
     }
     // 名前を押した: どんな人か
     function openWho(p, i) {
@@ -832,7 +837,7 @@ svg .f { fill: currentColor; }
         p.name,
         x && x.full !== p.name ? x.full : '',
         x && x.who ? el('p', '', x.who) : null,
-        el('p', 'tip', x ? 'AI が台本から読み取りました。まちがうこともあります。' + (p.q ? '「？」は、とくに自信が無い所です。' : '') : '字幕に書いてある名前です。'),
+        el('p', 'tip', x || p.ai ? 'AI が台本から読み取りました。まちがうこともあります。' + (p.q ? '「？」は、とくに自信が無い所です。' : '') : '字幕に書いてある名前です。'),
         W && W.cast.length ? el('div', 'opts', button('', '登場人物を見る', () => openCast(), '登場人物')) : null,
       );
     }
@@ -851,6 +856,7 @@ svg .f { fill: currentColor; }
       openCard('もとのセリフ', '', say, el('p', 'tip', '単語を押すと、意味が出ます。'));
     }
     function placeCard() {
+      subs.style.transition = 'none'; // 帯が消えて字幕が下がる動きの途中で量らないように、先に下げきる
       const r = subs.getBoundingClientRect();
       const y = la.getBoundingClientRect();
       const topY = y.height ? y.top : r.top;
@@ -860,6 +866,7 @@ svg .f { fill: currentColor; }
       card.style.setProperty('--cardb', under ? 'auto' : Math.round(H - topY + 8) + 'px');
       card.style.setProperty('--cardt', under ? Math.round(r.bottom + 12) + 'px' : 'auto');
       card.style.setProperty('--cardh', Math.max(110, Math.round(under ? H - r.bottom - 30 : topY - 18)) + 'px');
+      subs.style.transition = '';
     }
     function closeWord(resume) {
       if (!sel) return;
@@ -930,6 +937,7 @@ svg .f { fill: currentColor; }
       bars(false);
     }
     function closePanel() {
+      live = [];
       panel.classList.remove('on');
       wrap.classList.remove('pan');
       listRows = null;
@@ -938,16 +946,24 @@ svg .f { fill: currentColor; }
         ad.play();
       }
     }
+    let live = []; // 開いている設定の、いまの様子で変わる文 [部品, 文を作る関数]
+    const fresh = () => live.forEach(([p, f]) => {
+      const s = f();
+      if (p.textContent !== s) p.textContent = s;
+    });
     function choices(title, opts, now, pick, tip) {
+      const p = tip ? el('p', '', typeof tip === 'function' ? tip() : tip) : null;
+      if (typeof tip === 'function') live.push([p, tip]);
       const box = el('div', 'opts');
       opts.forEach(([v, label]) => {
         const b = button(v === now ? 'on' : '', label, () => {
           [...box.children].forEach((x) => x.classList.toggle('on', x === b));
           pick(v);
+          fresh();
         }, label);
         box.append(b);
       });
-      return el('div', 'set', el('h4', '', title), box, tip ? el('p', '', tip) : null);
+      return el('div', 'set', el('h4', '', title), box, p);
     }
     const set = (k, v) => {
       P[k] = v;
@@ -955,6 +971,7 @@ svg .f { fill: currentColor; }
       look();
     };
     function openSet() {
+      live = [];
       const body = el('div', 'body');
       const at = (s) => info.list.findIndex((x) => s && x.id === s.id);
       // 言葉が何十もあるときは、よく使う言葉だけを先に見せる
@@ -968,26 +985,26 @@ svg .f { fill: currentColor; }
         box.querySelector('.opts').append(all);
         return box;
       };
-      body.append(choices('字の大きさ', SIZES, P.size, (v) => set('size', v)));
-      body.append(choices('字の見た目', [['edge', '白い字に黒いふち'], ['box', '黒い地に白い字']], P.look, (v) => set('look', v)));
-      body.append(choices('字の高さ', [[0, 'いちばん下'], [22, '少し上'], [48, 'もっと上']], P.lift, (v) => set('lift', v)));
-      if (A.length || B.length) {
-        const more = env.whoNow ? env.whoNow() : '';
-        body.append(choices('だれのセリフか', [[true, '出す'], [false, '出さない']], P.who, (v) => {
-          set('who', v);
-          env.again && env.again();
-        }, 'セリフの左に（名前）を出します。名前を押すと、どんな人かが出ます。' + more));
-      }
       if (env.easy && base(info.a && info.a.lang) === 'en') {
         body.append(choices('英語のむずかしさ', [[0, 'そのまま'], [1, '高校くらい'], [2, '中学くらい']], P.easy, (v) => {
           set('easy', v);
           env.easy();
-        }, 'むずかしいセリフだけを、AI がやさしい言い方に変えます。聞こえる言葉とはちがってきます。「元」を押すと、もとのセリフが出ます。'));
+          if (v) toast('やさしい英語を作っています。できた所から変わります', 3000);
+        }, () => 'むずかしいセリフだけを、AI がやさしい言い方に変えます。聞こえる言葉とはちがってきます。「元」を押すと、もとのセリフが出ます。' + (env.easyNow ? env.easyNow() : '')));
+      }
+      if (A.length || B.length) {
+        body.append(choices('だれのセリフか', [[true, '出す'], [false, '出さない']], P.who, (v) => {
+          set('who', v);
+          env.again && env.again();
+        }, () => 'セリフの左に（名前）を出します。名前を押すと、どんな人かが出ます。' + (env.whoNow ? env.whoNow() : '')));
       }
       body.append(choices('明るさ', [['auto', '自動'], ['light', 'ライト'], ['dark', 'ダーク']], lightNow(), (v) => {
         if (env.look && env.look()) env.setLook(v);
         set('light', v);
       }, '設定・一覧・意味のカードの色です。「自動」は端末の設定に合わせます。'));
+      body.append(choices('字の大きさ', SIZES, P.size, (v) => set('size', v)));
+      body.append(choices('字の見た目', [['edge', '白い字に黒いふち'], ['box', '黒い地に白い字']], P.look, (v) => set('look', v)));
+      body.append(choices('字の高さ', [[0, 'いちばん下'], [22, '少し上'], [48, 'もっと上']], P.lift, (v) => set('lift', v)));
       if (ls.length) {
         body.append(tracks('上の段(学ぶ言葉)', [], at(info.a), (v) => env.pick('a', info.list[v])));
         const auto = info.list.some((x) => base(x.lang) === 'ja') ? [] : [[-2, '日本語(自動の訳)']];
@@ -1019,7 +1036,8 @@ svg .f { fill: currentColor; }
       openPanel('設定', body);
     }
     // いままでに話した人の一覧。まだ話していない人は、先の話が分かってしまうので出さない
-    function openCast() {
+    // ここまでに話した人(past)と、いまの場面で話している人(near)
+    function spoken() {
       const t = ad.time() + 0.5;
       const near = new Set();
       const past = new Set();
@@ -1030,18 +1048,34 @@ svg .f { fill: currentColor; }
           if (p && p.p) (past.add(p.p), c.s > t - 150 && near.add(p.p));
         }
       }
+      return { near, past };
+    }
+    // 人ひとり分の行(色の丸・呼び名・もとの名前・どんな人か)
+    function person(p) {
+      const dot = el('i');
+      dot.style.setProperty('--c', HUES[(p.n - 1) % HUES.length]);
+      return el('div', 'pp', dot, el('div', '', el('b', '', p.name), p.full && p.full !== p.name ? el('small', '', p.full) : null, p.who ? el('p', '', p.who) : null));
+    }
+    // セリフの中の Harry・Potter’s などが、だれのことか。先の話が分からないように、もう話した人の中からだけさがす
+    function named1(text) {
+      if (!W || !P.who || !/^\p{Lu}/u.test(text)) return null;
+      const k = same(text.replace(/['’]s$/i, ''));
+      const { past } = spoken();
+      const at = (f) => [...past].filter((p) => f(p).some((z) => same(z) === k));
+      const xs = at((p) => [p.name, p.full, ...(p.tags || [])]);
+      const ys = xs.length ? xs : at((p) => (p.full || '').split(/[\s・·]+/));
+      return k && ys.length === 1 ? ys[0] : null;
+    }
+    function openCast() {
+      const { near, past } = spoken();
       const body = el('div', 'body');
       const group = (title, xs) => {
         if (!xs.length) return;
-        body.append(el('div', 'set', el('h4', '', title), ...xs.sort((a, b) => a.n - b.n).map((p) => {
-          const dot = el('i');
-          dot.style.setProperty('--c', HUES[(p.n - 1) % HUES.length]);
-          return el('div', 'pp', dot, el('div', '', el('b', '', p.name), p.full && p.full !== p.name ? el('small', '', p.full) : null, p.who ? el('p', '', p.who) : null));
-        })));
+        body.append(el('div', 'set', el('h4', '', title), ...xs.sort((a, b) => a.n - b.n).map(person)));
       };
       group('いまの場面', [...near]);
       group('ここまでに出た人', [...past].filter((p) => !near.has(p)));
-      body.append(el('p', '', (past.size ? '' : 'まだ、だれのセリフも分かっていません。') + 'AI が台本から作った一覧なので、まちがうこともあります。先の話が分からないように、まだ話していない人は出しません。'));
+      body.append(el('p', '', (past.size ? '' : 'まだ、だれのセリフも分かっていません。') + 'AI が台本から作った一覧なので、まちがうこともあります。先の話が分からないように、ここまでに AI が読んだ所で、もう話した人だけを出しています。'));
       openPanel('登場人物', body);
     }
     // 一覧の1行ぶん。2人の枚は、名前か線で区切る
@@ -1171,7 +1205,7 @@ svg .f { fill: currentColor; }
       tr.cues.forEach((c, o) => {
         if (P.sfx && c.sfx) return;
         const t = made && P.sfx ? c.t.replace(/[[［][^\]］]*[\]］]\s*/g, '').trim() : c.t;
-        const ss = C.says(t, tr.lang, made || !P.sfx, P.who && !made && !tr.auto && !c.sfx);
+        const ss = C.says(t, tr.lang, made || !P.sfx, !made && !tr.auto && !c.sfx);
         if (ss.length) out.push({ ...c, t: C.joined(ss), o, ss });
       });
       return out;
@@ -1197,7 +1231,7 @@ svg .f { fill: currentColor; }
       }
       return out;
     }
-    const units = () => (A.length ? C.units(A, info.a.lang) : []);
+    const units = () => (A.length ? C.units(A, info.a.lang, whole) : []);
 
     let titled = '';
     const api = {
@@ -1239,6 +1273,7 @@ svg .f { fill: currentColor; }
       setWho(w) {
         if (sel) return void (late.who = w);
         W = w;
+        fresh();
         tagged.clear();
         bCast.style.display = w && w.cast.length && P.who ? '' : 'none';
         shown = '';
@@ -1259,9 +1294,11 @@ svg .f { fill: currentColor; }
         if (l) loop.u = us[find(us, l.s)] || l;
         hold = null;
         shown = '';
+        fresh();
         if (listRows) openList(true);
         if (on) tick();
       },
+      fresh, // 設定に添えた「いまの様子」を書き直す
       // 画面の切り欠き(l r t b、ポイント)と、ページの縮み(z)に合わせる
       fit(g) {
         const z = (zoom = g.z || 1);

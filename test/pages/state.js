@@ -72,6 +72,7 @@ if (V) {
       loop: u.now.loop ? (u.now.loop.ever ? 'くり返し' : u.now.loop.slow ? 'ゆっくり' : '1回') : '',
       card: line('.card.on'),
       panel: line('.panel.on .ph span'),
+      down: Math.round((r.querySelector('.panel.on .body') || {}).scrollTop || 0), // 設定を下へ送った量
       note: line('.note'),
       toast: line('.toast.on'),
       z: parseFloat(u.host.style.getPropertyValue('--z')) || 0, // ボタンや字の倍率(1ポイントが何 px か)

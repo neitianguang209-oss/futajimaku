@@ -138,6 +138,7 @@ final class Shell: UIViewController {
         nudge()
         view.setNeedsLayout()
         view.layoutIfNeeded() // この中で、台本にも大きさを知らせる
+        site?.pin()
     }
 
     /// iOS 27 では、回っても空き(safeAreaInsets)が前の向きのまま残ることがある。1pt 動かして戻すと、数え直される
@@ -322,6 +323,9 @@ final class Shell: UIViewController {
         if on { Keep.shared.use(site.service) } else { Sync.push() }
         if atSite { turn(on ? .landscape : next || site.service.desktop ? .allButUpsideDown : .portrait) }
         view.setNeedsLayout()
+        guard on else { return }
+        // 大きさの変わり目は、回り終わってからも少し続く。はじめの6秒は、倍率のずれを見張る
+        for k in 1...12 { DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.5) { [weak self, weak site] in if self?.site === site { site?.pin() } } }
     }
 
     func loading(_ p: Double) {

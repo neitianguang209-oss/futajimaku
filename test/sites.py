@@ -491,10 +491,118 @@ __native.who = (b) => { __n++; if (__n === 1) return { later: 7200 }; throw new 
     time.sleep(0.5)
     c.check('名前がだめでも、字幕はそのまま', c.st()['a'] == '英語' and c.st()['b'] == '日本語' and not c.st()['rest'], c.st())
     c.f('FutaView.cur.who.fail = 5; FutaView.cur.who.wait = 0')
-    c.check('続けてだめなら、記録してやめる', c.wait("__named('log').some((x) => x.body.kind === '名前が出ない') ? 1 : 0", 6), c.f("JSON.stringify(__named('log').map((x) => x.body.kind))"))
+    c.check('続けてだめなら、記録する', c.wait("__named('log').some((x) => x.body.kind === '名前が出ない') ? 1 : 0", 6), c.f("JSON.stringify(__named('log').map((x) => x.body.kind))"))
     n = c.f('__n')
     time.sleep(1.5)
-    c.check('やめたあとは頼まない', c.f('__n') == n, [n, c.f('__n')])
+    c.check('そのあとは、10分おき', c.f('__n') == n and c.f('FutaView.cur.who.wait - performance.now()') > 590000, [n, c.f('__n'), c.f('FutaView.cur.who.wait - performance.now()')])
+    c.f(WHO.replace('globalThis.__who = [];', 'globalThis.__who = [0];') + '; FutaView.cur.who.wait = 0')
+    c.check('それでもあきらめず、つながれば名前が出る', c.wait('/^（/.test(' + LINE + ') ? 1 : 0', 8), c.f(LINE))
+    return c
+
+
+def tip(c, title='だれのセリフか'):
+    return c.f("([...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === '%s') || {}).textContent" % title)
+
+
+# 名前を頼んでいる最中に、電波が切れる
+def netflix_dare_denpa(b):
+    pre = WHO + """
+const good = __native.who;
+globalThis.__cut = { why: '', n: 0 };
+__native.who = (b) => { if (!__cut.why) return good(b); __cut.n++; throw new Error(__cut.why); };
+"""
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre + "__cut.why = 'つながりませんでした';")
+    c.wait(READY)
+    c.wait('__cut.n ? 1 : 0', 15)
+    for _ in range(9):  # 15秒おきに頼み直す所を、早回しで
+        c.f('FutaView.cur.who.wait = 0')
+        n = c.f('__cut.n')
+        c.wait('__cut.n > %d ? 1 : 0' % n, 6)
+    time.sleep(0.3)
+    x = json.loads(c.f('JSON.stringify([FutaView.cur.who.fail, FutaView.cur.who.off, __cut.n])'))
+    c.check('電波が切れているだけなら、何度でも頼み直す', x[:2] == [0, ''] and x[2] >= 10, x)
+    press(c, '設定')
+    time.sleep(0.3)
+    c.check('設定に、電波が届いていないと書く', '電波が届いていません' in tip(c), tip(c))
+    c.f("__cut.why = 'ホーム画面で合言葉を1回入れると使えます'; FutaView.cur.who.wait = 0")
+    c.check('合言葉が無いときは、そう書く(開いたままの設定も変わる)', c.wait("/名前を出すには合言葉が要ります/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.panel.on').textContent) ? 1 : 0", 6), tip(c))
+    c.f("__cut.why = 'AI が混み合っています'; FutaView.cur.who.wait = 0")
+    c.check('混んでいるときは、そう書く', c.wait("/混み合っています/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.panel.on').textContent) ? 1 : 0", 6), tip(c))
+    c.f("__cut.why = ''; FutaView.cur.who.wait = 0")
+    c.check('つながったら、名前が出る', c.wait('/^（/.test(' + LINE + ') ? 1 : 0', 12), c.f(LINE))
+    c.f("FutaView.cur.who.until = Date.now() + 86400000")
+    c.f('FutaView.cur.ui.fresh()')
+    c.check('夜に使い切ったときは、あしたと書く', re.search(r'今日の分を使い切りました。あしたの\d+時すぎから', tip(c)), tip(c))
+    return c
+
+
+# 途中から見る。前の所は、控えがあるときだけもらう(AI には頼まない)
+def netflix_dare_tochu(b):
+    pre = WHO + """
+const good = __native.who;
+__native.who = (b) => {
+  if (b.step === 'cast') { __who.push(b); return { sig: 'shirushi', cast: good({ ...b, step: 'cast', again: __who.push(b) }).cast }; }
+  if (b.peek && b.from) { __who.push(b); return { none: 1 }; }
+  return good(b);
+};
+__native.start = { prefs: {}, picks: null, has: [] };
+"""
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.wait('FutaView.site && FutaView.site.video() && FutaView.site.video().readyState > 1 ? 1 : 0')
+    c.f('FutaView.site.seek(400)')
+    c.wait(READY)
+    c.wait('FutaView.cur.who && FutaView.cur.who.got[0] ? 1 : 0', 20)
+    time.sleep(1.5)
+    q = [x for x in json.loads(c.f('JSON.stringify(__who)')) if x['step'] == 'lines']
+    c.check('いまの所は AI に頼み、前の所は控えだけをのぞく', sorted([x['from'], x['upto'], x.get('peek', 0), x['sig']] for x in q) == [[0, 60, 1, 'shirushi'], [60, 190, 0, 'shirushi']], [[x['from'], x['upto'], x.get('peek'), x.get('sig')] for x in q])
+    c.check('のぞくだけのときは、台本を送らない', [('text' in x) for x in q if x.get('peek')] == [False], '')
+    n = c.f('__who.length')
+    time.sleep(2)
+    c.check('同じ所を、何度ものぞかない', c.f('__who.length') == n, [n, c.f('__who.length')])
+    c.check('前の所で話した人も、名前が分かる', c.f("Object.keys(FutaView.cur.who.at).some((x) => +x.split('|')[0] < 60)"))
+    return c
+
+
+# 話す人が1人だけの作品・裏側の一覧が消えつづけるとき
+def netflix_dare_hitori(b):
+    pre = """
+globalThis.__n = 0;
+__native.who = (b) => { __n++; return globalThis.__need ? (b.step === 'cast' ? { sig: 'x', cast: [{ name: 'ア' }, { name: 'イ' }] } : { need: 'cast' }) : { sig: 'x', cast: [{ name: 'アリ' }] }; };
+"""
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.wait(READY)
+    c.wait("FutaView.cur.who && FutaView.cur.who.off ? 1 : 0", 15)
+    time.sleep(1.5)
+    c.check('1人だけなら、名前は出さず、頼むのも1回だけ', c.f('__n') == 1 and not c.f(LINE).startswith('（'), [c.f('__n'), c.f(LINE)])
+    press(c, '設定')
+    time.sleep(0.3)
+    c.check('わけを書く', '話す人が1人の作品' in tip(c), tip(c))
+    press(c, '閉じる')
+    c.f('__need = 1; __n = 0')
+    c.page('site.next(81000002)')
+    c.wait("FutaView.cur && FutaView.cur.id === '81000002' && FutaView.cur.who && FutaView.cur.who.off ? 1 : 0", 20)
+    time.sleep(1.5)
+    c.check('一覧が消えつづけるときは、少しでやめる', c.f('FutaView.cur.who.off') == 'bad' and c.f('__n') <= 15, [c.f('FutaView.cur.who.off'), c.f('__n')])
+    c.check('字幕はそのまま', c.st()['a'] == '英語' and c.st()['b'] == '日本語', c.st())
+    return c
+
+
+# 日本語の字幕がおくれるときは、そろうまで名前を頼まない(無いまま頼むと、呼び名が字幕と食いちがう)
+def netflix_dare_matsu(b):
+    fails['T:2:0;1;ja'] = 503
+    try:
+        c = Case(b, 'https://www.netflix.com/watch/81000001', WHO)
+        c.wait("FutaView.cur && FutaView.cur.b && FutaView.cur.b.id === 'yaku' ? 1 : 0", 9)
+        time.sleep(4)
+        c.check('自動の訳でしのいでいる間は、頼まない', c.f('__who.length') == 0, c.f('JSON.stringify(__who.map((x) => x.step))'))
+        press(c, '設定')
+        time.sleep(0.3)
+        c.check('設定には、読んでいる所と書く', '台本を読んでいます' in tip(c), tip(c))
+    finally:
+        fails.clear()
+    c.wait('__who.length ? 1 : 0', 30)
+    q = json.loads(c.f('JSON.stringify(__who[0] || {})'))
+    c.check('本物の日本語が届いたら、添えて頼む', q.get('ja') == 1 and ' | 1話の0行目です' in q.get('text', ''), [q.get('ja'), q.get('text', '')[:80]])
     return c
 
 
@@ -506,7 +614,8 @@ __native.easy = (b) => (__easy.push(b), { items: b.lines.map((t, i) => (/line 1[
 """
     c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
     c.wait(READY)
-    c.wait('FutaView.cur.easy && FutaView.cur.easy.got[0] ? 1 : 0', 8)
+    c.wait('FutaView.cur.easy ? 1 : 0', 8)
+    c.wait('FutaView.cur.easy.got[0] ? 1 : 0', 8)
     q = json.loads(c.f('JSON.stringify(__easy)'))
     c.check('40文ずつ、選んだむずかしさで頼む', [q[0]['level'], q[0]['lang'], len(q[0]['lines']), q[0]['lines'][0], q[0]['title']] == [2, 'en', 40, 'This is line 0 of story 1.', '作りものの物語'], q[0])
     c.f('FutaView.site.seek(31)')
@@ -523,6 +632,18 @@ __native.easy = (b) => (__easy.push(b), { items: b.lines.map((t, i) => (/line 1[
     c.check('ほかのむずかしさは、頼み直す', c.wait('__easy.some((x) => x.level === 1) ? 1 : 0', 5), c.f('JSON.stringify(__easy.map((x) => x.level))'))
     time.sleep(0.6)
     c.check('名前を出さない人には、頼まない', c.f("__named('cloud').some((x) => x.body.to === 'who')") is False)
+    # いまの様子
+    c.f("globalThis.__go = null; __native.easy = (b) => new Promise((ok, ng) => (__go = [ok, ng]))")
+    press(c, '中学くらい')
+    c.wait('__go ? 1 : 0', 5)
+    c.f('FutaView.cur.ui.fresh()')
+    c.check('作っている間は、設定にそう書く', tip(c, '英語のむずかしさ').endswith('いま AI(Gemini)が作っています。'), tip(c, '英語のむずかしさ'))
+    c.f('__go[0]({ items: [] })')
+    c.check('直す所が無ければ、そう書く', c.wait("/直すほどむずかしいセリフがありません/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.panel.on').textContent) ? 1 : 0", 3), tip(c, '英語のむずかしさ'))
+    press(c, 'そのまま')
+    c.f("__native.easy = () => { throw new Error('合言葉が古くなっています。ホーム画面で入れ直してください'); }")
+    press(c, '高校くらい')
+    c.check('合言葉が要るときは、そう書く', c.wait("/やさしい英語を出すには合言葉が要ります/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.panel.on').textContent) ? 1 : 0", 5), tip(c, '英語のむずかしさ'))
     return c
 
 
@@ -538,6 +659,18 @@ def prime_dare(b):
     c.check('画面にいる人の変わり目を、台本に書く', [(i, x) for i, x in enumerate(ls) if x.startswith('---')] == [(0, '--- 画面: John ---'), (5, '--- 画面: John, Dana ---'), (12, '--- 画面: Dana ---')], [(i, x) for i, x in enumerate(ls) if x.startswith('---')])
     c.check('サイトの受け取る中身は、そのまま', c.page('xray.page && res.vodPlaybackUrls ? 1 : 0'))
     c.check('名前が出る', c.wait("/^（(ジョン|デイナ)）/.test(" + LINE + ") ? 1 : 0", 12), c.f(LINE))
+    return c
+
+
+# 公式の出演者の一覧が、字幕より少しおくれて届く
+def prime_dare_okure(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=xray,osoi', WHO)
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    c.wait(READY)
+    c.wait('__who.length ? 1 : 0', 15)
+    q = json.loads(c.f('JSON.stringify(__who[0] || {})'))
+    c.check('公式の役名を、少しだけ待つ', q.get('seen') == 'Ann Actor: John\nBob Actor: Dana', q.get('seen'))
     return c
 
 

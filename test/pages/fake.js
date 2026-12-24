@@ -70,6 +70,9 @@
   }
   // 画面の世界: 裏側(AI)への頼みだけ、作りものの返事にする。ほかは本物のアプリに頼む
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // クラウドの台は、1回押すのに何秒もかかることがある。帯がひとりでに消えるまでを、3.2秒から8秒にのばす
+  const later = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms, ...a) => later(f, ms === 3200 ? 8000 : ms, ...a);
   globalThis.FUTA_NATIVE = {
     async postMessage(m) {
       if (m.name !== 'cloud') return port.postMessage(m);

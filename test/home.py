@@ -35,25 +35,24 @@ window.webkit = { messageHandlers: { futaHome: { async postMessage(m) {
 
 WORDS = [
     {'id': 'w1', 'service': 'netflix', 'video': '81000001', 'title': 'ストレンジャーな夜', 'part': 'シーズン1 第3話', 'url': 'https://www.netflix.com/watch/81000001', 't': 812.4, 'word': 'gave up', 'base': 'give up', 'lang': 'en', 'line': 'We gave up on the old idea a long time ago.', 'ja': '私たちは、ずっと前に古い考えをあきらめた', 'mean': 'あきらめる', 'here': '(古い考えを)あきらめた', 'note': 'give up on ... で「…に見切りをつける」', 'known': False, 'created_at': '2026-12-22T12:00:00Z'},
-    {'id': 'w2', 'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak?', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 65.0, 'word': '', 'base': '', 'lang': 'en', 'line': 'If anything kills over ten million people, it is likely to be a virus rather than a war.', 'ja': '1000万人以上の命を奪うものがあるとすれば、戦争ではなくウイルスでしょう', 'mean': '', 'here': '', 'note': '', 'known': False, 'created_at': '2026-12-21T12:00:00Z'},
+    {'id': 'w2', 'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak?', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 65.0, 'word': '', 'base': '', 'lang': 'en', 'line': 'If anything kills over ten million people, it is likely to be a virus rather than a war.', 'ja': '1000万人以上の命を奪うものがあるとすれば、戦争ではなくウイルスでしょう', 'mean': '', 'here': '', 'note': 'もとのセリフ: If anything kills over 10 million people in the next few decades', 'known': False, 'created_at': '2026-12-21T12:00:00Z'},
     {'id': 'w3', 'service': 'prime', 'video': 'B0AAAA1111', 'title': '韓国の映画', 'part': '', 'url': 'https://www.amazon.co.jp/gp/video/detail/B0AAAA1111/', 't': 3725.0, 'word': '괜찮아', 'base': '괜찮다', 'lang': 'ko', 'line': '괜찮아, 걱정하지 마.', 'ja': '大丈夫、心配しないで', 'mean': '大丈夫だ', 'here': '大丈夫', 'note': '', 'known': True, 'created_at': '2026-12-20T12:00:00Z'},
 ]
 CLOUD = [
     {'service': 'youtube', 'video': 'abc12345678', 'title': 'The next outbreak? We are not ready | Bill Gates | TED', 'part': 'TED', 'url': 'https://m.youtube.com/watch?v=abc12345678', 't': 300, 'dur': 516, 'updated_at': '2099-01-01T00:00:00Z'},
 ]
-# その中に見えている字の [読みにくい字, 調べた数, 地の明るさ(0〜1)]。地の色との差が 4.5倍に届かない字を、読みにくいとする(決まりの薄い字 --ink3 と、大きい太字は 3倍まで)
+# その中に見えている字の [読みにくい字, 調べた数, 地の明るさ(0〜1)]。地の色との差が 4.5倍に届かない字を、読みにくいとする(大きい太字は 3倍まで)
 READ = r'''((root) => {
   const css = getComputedStyle;
   const rgb = (e, k) => css(e)[k].match(/[\d.]+/g).map((x, i) => (css(e)[k].startsWith('color(') && i < 3 ? x * 255 : +x));
   const lum = (c) => c.slice(0, 3).map((x) => ((x /= 255) > 0.03928 ? ((x + 0.055) / 1.055) ** 2.4 : x / 12.92)).reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0);
   const ground = (e) => (rgb(e, 'backgroundColor')[3] === 0 ? ground(e.parentElement) : rgb(e, 'backgroundColor'));
   const says = (e) => e.offsetHeight && (e.matches('input:not([type=checkbox])') || [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
-  const pale = css(document.querySelector('.site small')).color;
   const es = [...document.querySelectorAll(root)].flatMap((x) => [...x.querySelectorAll('*')]).filter(says);
   const bad = es.flatMap((e) => {
     const [a, b] = [lum(rgb(e, 'color')) + 0.05, lum(ground(e)) + 0.05];
     const x = Math.max(a, b) / Math.min(a, b);
-    return x < (css(e).color === pale || (parseFloat(css(e).fontSize) > 18.6 && css(e).fontWeight >= 700) ? 3 : 4.5) ? [e.textContent.slice(0, 12) + ' ' + x.toFixed(2)] : [];
+    return x < (parseFloat(css(e).fontSize) > 18.6 && css(e).fontWeight >= 700 ? 3 : 4.5) ? [e.textContent.slice(0, 12) + ' ' + x.toFixed(2)] : [];
   });
   return [bad, es.length, lum(ground(document.querySelector(root)))];
 })'''
@@ -148,6 +147,7 @@ def main():
         check('続きから Netflix は、Netflix の覚えている続きにまかせる', c['body'] == {'service': 'netflix', 'url': 'https://www.netflix.com/watch/81000001'}, c)
         w = json.loads(t.js("JSON.stringify([...document.querySelectorAll('.word')].map((x) => x.innerText))"))
         check('保存した表現が2つ(覚えた物は別)', len(w) == 2 and 'give up' in w[0], w)
+        check('やさしい言い方で保存した文には、もとのセリフも出る', 'もとのセリフ: If anything kills' in w[1], w[1])
         check('文の中の語だけ太字', t.js("document.querySelector('.word .l b').textContent") == 'gave up')
         t.js("document.querySelector('.word .src').click()")
         c = json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'open').pop())"))

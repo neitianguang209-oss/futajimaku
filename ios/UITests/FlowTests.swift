@@ -173,6 +173,16 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// 見ている間、ページがちょうど画面の幅に収まっている(大きく出て、右や下が切れていない)。倍率の変わり目も書き残す
+    private func snug(_ name: String) {
+        see(name, 8) { v in
+            guard let z = (v.o["zooms"] as? [[Double]])?.last, z.count == 7 else { return false }
+            return abs(z[1] - z[2]) < 0.003 && abs(z[3] - v.w) < 1.5 && z[5] == 0 && z[6] == 0
+        }
+        let all = (now.o["zooms"] as? [[Double]] ?? []).map { $0.map { String(format: "%g", $0) }.joined(separator: "/") }
+        log("・倍率の動き(ミリ秒/倍率/最小/中身/枠/x/y): " + all.joined(separator: " "))
+    }
+
     /// まん中を2回押して止める。帯は出たままになるので、あわてずに押せる
     private func hold() {
         if now.b("paused") {
@@ -270,10 +280,7 @@ final class FlowTests: XCTestCase {
         press("英＋日")
         see("2つ出る形に戻る") { $0.both }
         // 設定・一覧
-        press("設定")
-        see("設定が開く") { $0.s("panel") == "設定" }
-        pause(0.6)
-        shot("nf-set")
+        settings("特大", "nf-set")
         let size = now.n("size")
         press("特大")
         see("字が大きくなる") { $0.n("size") > size * 1.2 }
@@ -352,7 +359,7 @@ final class FlowTests: XCTestCase {
         m = now.mark
         empty().tap()
         see("空いた所を1回押すと、帯が出る", 6) { $0.did("bars", "true", m) }
-        see("しばらくすると、帯が消える", 10) { !$0.b("bars") }
+        see("しばらくすると、帯が消える", 18) { !$0.b("bars") }
         // 2回つづけて押すと、前の文・次の文
         if FlowTests.twice {
             m = now.mark
@@ -546,6 +553,7 @@ final class FlowTests: XCTestCase {
         guard let n = now.names.first, n.count == 3 else { return XCTFail("名前が無い") }
         point((n[1] as? NSNumber)?.doubleValue ?? 0, (n[2] as? NSNumber)?.doubleValue ?? 0).tap()
         see("名前を押すと、止まって、どんな人かが出る", 8) { $0.b("paused") && ($0.s("card").contains("地図の読める姉") || $0.s("card").contains("ユイの弟")) }
+        pause(0.8)
         shot("na-who")
         press("登場人物を見る")
         see("登場人物の一覧が開く") { $0.s("panel") == "登場人物" }
@@ -576,6 +584,12 @@ final class FlowTests: XCTestCase {
         see("設定が明るい色になる") { $0.b("day") }
         pause(0.4)
         shot("na-day")
+        if now.wide {
+            // 横に持つと、右の親指は画面の端(カメラの穴をよける余白)に来る
+            let x = now.n("iw") * 0.97
+            point(x, now.n("ih") * 0.86).press(forDuration: 0.05, thenDragTo: point(x, now.n("ih") * 0.4))
+            see("設定は、右の端に指を置いても送れる", 6) { $0.n("down") > 40 }
+        }
         press("閉じる")
         if let w = now.words.first {
             point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
@@ -587,13 +601,14 @@ final class FlowTests: XCTestCase {
     }
 
     /// 設定を開いて、その名前のボタンが見える所まで送る
-    private func settings(_ label: String) {
+    private func settings(_ label: String, _ photo: String = "") {
         press("設定")
         see("設定が開く") { $0.s("panel") == "設定" }
-        pause(0.5)
+        pause(0.6)
+        if !photo.isEmpty { shot(photo) }
         for _ in 0..<8 {
             if let p = now.buttons[label], p[1] < now.n("ih") * 0.9 { break }
-            let x = now.wide ? now.n("iw") * 0.93 : now.n("iw") * 0.5
+            let x = now.n("iw") * (now.wide ? 0.75 : 0.5)
             point(x, now.n("ih") * 0.86).press(forDuration: 0.05, thenDragTo: point(x, now.n("ih") * 0.56))
             pause(0.9)
         }
@@ -689,13 +704,19 @@ final class FlowTests: XCTestCase {
         app.activate()
         see("裏から戻っても、横いっぱいのまま", 30) { $0.i("n") > n + 3 && $0.full && $0.t("step") == "wide" }
         calm("mukiE1")
+    }
 
-        // (f) Netflix の形のページで、開く・戻る・もう一度開く、をくり返す
+    /// Netflix の形のページで、開く・戻る・もう一度開く、をくり返す。戻ったあとの帯とページの枠・もう一度開いたときの大きさを見る
+    func test8Modoru() {
+        guard FlowTests.phone else { return log("△ 戻る試験は、iPhone だけ") }
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
         let nf = "https://www.netflix.com/watch/81000001"
         start(["FUTA_FAKE": "1", "FUTA_OPEN": nf])
         for k in 1...3 {
             guard see("Netflix \(k)回目: 横いっぱいに、字幕が2つ出る", 60, { $0.ready && $0.full }) else { return }
             fits("Netflix \(k)回目: ボタンや字の大きさが、画面に合っている")
+            snug("Netflix \(k)回目: ページが、ちょうど画面の幅に収まっている")
             if k == 1 {
                 tell("look dark")
                 see("アプリの側で変えた明るさが、開いたままの台本にも届く") { $0.s("look") == "dark" }

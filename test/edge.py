@@ -118,6 +118,13 @@ class Tab:
 
     def serve(self, rules, patterns=('*',)):
         def paused(p):
+            try:
+                answer(p)
+            except RuntimeError as e:
+                if 'InterceptionId' not in str(e):  # ページが先に移って、取り消された頼み
+                    raise
+
+        def answer(p):
             u = p['request']['url']
             self.seen.append(u)
             for pat, f in rules:

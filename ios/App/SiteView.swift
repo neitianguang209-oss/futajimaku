@@ -86,6 +86,15 @@ final class SiteView: NSObject {
         web.allowsBackForwardNavigationGestures = !on
     }
 
+    /// 見ている間の、ページの倍率と位置を合わせ直す。枠の大きさが変わった直後は、WebKit が前の幅から計算した倍率のまま、
+    /// 少し大きく出ることがある(横向きの帯がある画面から見始めたとき、右と下が切れた)。見ている間は指で拡大できないので、ずれていたら必ず戻してよい
+    func pin() {
+        let v = web.scrollView
+        guard shell?.watching == true, v.minimumZoomScale > 0 else { return }
+        if abs(v.zoomScale - v.minimumZoomScale) > 0.002 { v.setZoomScale(v.minimumZoomScale, animated: false) }
+        if v.contentOffset != .zero { v.setContentOffset(.zero, animated: false) }
+    }
+
     // MARK: 台本へ
 
     private var frameNow: [String: Double] {

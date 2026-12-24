@@ -224,10 +224,26 @@ NOTE これは読まない
   eq('文の単位', U.map((u) => [u.i, u.j]), [[0, 1], [2, 2], [3, 4], [5, 5]]);
   eq('句読点の無い自動字幕は、1枚が1つ', C.units(Array.from({ length: 10 }, (_, i) => ({ s: i * 2, e: i * 2 + 1.9, t: 'and then we go ' + i })), 'en').length, 10);
   eq('韓国語は、句読点が無くても1枚が1つ', C.units([{ s: 1, e: 2, t: '가자' }, { s: 2.1, e: 3, t: '그래' }], 'ko').length, 2);
+  // 言いかけてさえぎられたセリフは、次の人の文とつなげない
+  const cutOff = (end) => C.sentences([{ s: 1, e: 3, t: 'If you had only bothered to tell me' + end }, { s: 3.1, e: 4, t: 'Enough!' }], 'en').map((u) => u.t);
+  for (const x of ['--', '—', '–', '--"']) eq('さえぎられたセリフ ' + x, cutOff(x).length, 2);
+  eq('ふつうに続く文は、つなげる', cutOff('').length, 1);
+  // 句読点の無い自動字幕に、やさしい文(句点つき)が混ざっても、区切りは変わらない
+  const bare = Array.from({ length: 30 }, (_, i) => ({ s: i * 2, e: i * 2 + 1.9, t: 'and then we go ' + i }));
+  const mixed = bare.map((c, i) => (i % 3 ? c : { ...c, t: 'We go there.' }));
+  eq('やさしい文が混ざっても、区切りは替える前の字幕で決める', [C.units(mixed, 'en', bare).length, C.units(mixed, 'en').length < 30], [30, true]);
   eq('もう一度(途中)', C.backTo(U, 4, true).i, 0);
   eq('もう一度(頭で続けて)', C.backTo(U, 5.4, true).i, 0);
   eq('もう一度(すき間)', C.backTo(U, 7, false).i, 2);
   eq('次の文', C.nextOf(U, 4).i, 2);
+
+  // --- 名札 ---
+  // 全部大文字の字幕では、話し方や音の説明も、名前と同じ形になる
+  const tagged = (x) => (C.says(`[${x}] Hello.`, 'en', false, true)[0] || {}).tag || '';
+  const how = 'QUIETLY|ON PHONE|OVER RADIO|IN UNISON|DEEP VOICE|BRITISH ACCENT|TO HIMSELF|UNDER HIS BREATH|MUFFLED|DISTORTED|NERVOUSLY|SARCASTICALLY|WHISPERING|GLASS BREAKS|TIRES SQUEAL|CAR HORN|BEAT|LONG PAUSE|IN SPANISH|WITH FRENCH ACCENT|NARRATION|VOICE BREAKS|MIMICS HIM|FLASHBACK|NO AUDIO|AS JOHN'.split('|');
+  eq('話し方・場面の説明は、名前にしない', how.filter(tagged), []);
+  const men = 'JOHN|Dana|MARY|EMILY|KELLY|SALLY|BEVERLY|HOLLY|KIMBERLY|DR. HOUSE|MR. DARCY|O\'BRIEN|JEAN-LUC|OLIVER|INGRID|ANDY|WITHERS|ASHLEY|MAN 1|YOUNG WOMAN|Old Man|SERGEANT COLON|ONDREJ|NORA|TOBY|IAN'.split('|');
+  eq('人の名前は、落とさない', men.filter((x) => !tagged(x)), []);
 
   // --- 単語 ---
   eq('語に分ける', C.tokens("Don't you \"love\" well-known things?", 'en').filter((x) => x.w).map((x) => x.t), ["Don't", 'you', 'love', 'well-known', 'things']);
