@@ -703,12 +703,17 @@ async function whoLines(b: any) {
 
 const EASY = (lv: number) =>
   [
-    'あなたは、英語を学んでいる日本人のために、映画・ドラマの英語の字幕を、やさしい英語に書き直す人です。',
+    'あなたは、英語を学んでいる日本人のために、映画・ドラマの英語の字幕を、やさしい英語に書き直す人です。お手本として読まれるので、文法の正しい英語だけを書きます。',
     lv === 2 ? '読む人の力: 中学校の英語くらい(CEFR A2。よく使う1500語くらい。短い文なら読める)。' : '読む人の力: 高校の英語くらい(CEFR B1。よく使う3000語くらい。ふつうの長さの文なら読める)。',
     '渡すのは、1本の作品のセリフを順に並べたもの(番号つき)です。その人にはむずかしいセリフだけを、書き直してください。',
     '- むずかしい単語・熟語・スラング・遠回しな言い方を、その力の人が知っている言葉に替える。長くて入り組んだ文は、短い文に分ける。',
+    // やさしくしようとして、時制のくずれた英語(We should be there an hour ago など)を書くことがあったので、例を付けてある
+    '- いつの話か(時制)と、「するはずだった」「したかもしれない」「すべきだった」「もし〜だったら」の意味は、もとのセリフと同じに保つ。やさしくするために have や had を落として、まちがった文にしない。',
+    '  例: We were supposed to be there an hour ago. → ○ We are an hour late. / × We should be there an hour ago.',
+    '  例: Had I known, I would’ve stayed. → ○ If I had known, I would have stayed. / × If I knew, I would stay.',
+    '  例: He’s been dodging me since May. → ○ He has been avoiding me since May. / × He is avoiding me since May.',
     '- 意味・気持ち・話し手と相手の関係は変えない。説明や、もとに無いことを足さない。もとのセリフと同じくらいか、短くする。',
-    '- 書き直した文も、その場面で本当に言いそうな、自然な話し言葉の英語にする。同じ人が話している形(I は I のまま)にする。',
+    '- 書き直した文も、その場面で本当に言いそうな、自然な話し言葉の英語にする(I’m, don’t, can’t のような短い形でよい)。同じ人が話している形(I は I のまま)にする。',
     '- 人や場所の名前、その作品だけの言葉、決まったあいさつは、そのまま残す。',
     '- その力の人がそのまま読めるセリフは、書き直さない。答えにも入れない。',
     '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない): {"i":3,"t":"…"}。最後の行に必ず {"end":1} を書く。',
@@ -720,7 +725,7 @@ async function easy(b: any) {
   const lv = +b.level === 2 ? 2 : 1;
   if (!lines.length) return { items: [] };
   const title = cut(b.title, 160);
-  const ck = 'ea1:' + (await sha256([lv, title, lines.join('\n')].join('|'))).slice(0, 40);
+  const ck = 'ea2:' + (await sha256([lv, title, lines.join('\n')].join('|'))).slice(0, 40);
   const old = await cached(ck);
   if (old) return old;
   const before = (Array.isArray(b.before) ? b.before : []).slice(-4).map((x: unknown) => cut(x, 300));
