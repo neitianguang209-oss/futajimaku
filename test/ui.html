@@ -104,6 +104,29 @@
     btn('次へ').click();
     ok('次へ=次の文', take(), 'seek 19.90');
 
+    // 人の指は0.3秒ほどおくれて届く。次の文が始まった直後なら、聞いていた文へ
+    await sleep(1250);
+    T.play = true;
+    go(5.95);
+    take();
+    btn('もう一度').click();
+    ok('次の文が始まった直後の「もう一度」=聞いていた文', take(), 'seek 3.28,play');
+    await sleep(1250);
+    T.play = false;
+    ui.setSubs(a, b);
+    go(5.95);
+    take();
+    btn('もう一度').click();
+    ok('止めているときは、見えている文', take(), 'seek 5.88,play');
+    ui.setSubs(a, b);
+    await sleep(1250);
+    T.play = true;
+    go(0.2);
+    take();
+    btn('もう一度').click();
+    ok('はじめのセリフより前では、先へとばない', take(), 'seek 0.00,play');
+    await sleep(1250);
+
     // 長押し
     go(12.5);
     btn('もう一度').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
@@ -766,6 +789,7 @@
       go(3.6);
       ok('閉じると、いまの字幕に戻る', [la(), T.play], ['（デイナ）She never returned it.', true]);
       go(2);
+      await sleep(340);
       let p = spot(word('ladder'));
       go(3.5);
       poke(p);
@@ -795,6 +819,46 @@
       ok('替わった直後に届いた指は、消えた方の名前', (await late(2, nm, 3.5)).slice(1), ['ジョン', J]);
       shut();
       ok('文が消えた直後の名前も', await late(2, nm, 6), ['touch', 'ジョン', J]);
+      // カードを読んでいるあいだに字幕を入れ直しても、カードは閉じない。閉じてから入れ替わる
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 9, t: 'All new.' }] }, null);
+      ui.setIdiom({ 0: [] });
+      ok('読んでいるカードは、入れ直しで閉じない', card1(), ['ジョン', J]);
+      shut();
+      go(2);
+      ok('閉じると、新しい字幕', card1(), ['', 'All new.']);
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 3, t: 'Dana borrowed the ladder.' }, { s: 3, e: 5, t: 'She never returned it.' }, { s: 8, e: 10, t: 'Typical.' }] }, null);
+      ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 } } });
+      T.play = true;
+      // 続けて2回描き直されても、ねらっていた方
+      go(2);
+      await sleep(340);
+      p = spot(word('ladder'));
+      go(3.5);
+      go(6);
+      poke(p);
+      ok('続けて2回替わっても、ねらっていた単語', card1(), ['ladder', J]);
+      // 同じ単語をもう一度押しても、頼み直さない
+      take();
+      word('ladder').click();
+      ok('もう出ている単語は、頼み直さない', [card1()[0], take()], ['ladder', '']);
+      shut();
+      // 「調べる」も、替わった直後なら見ていた文。ボタンで飛んだあとは、いまの文
+      go(2.9);
+      await sleep(340);
+      take();
+      go(3.1);
+      btn('調べる').click();
+      ok('替わった直後の「調べる」は、見ていた文', take().split('｜')[0], 'pause,sentence Dana borrowed the ladder.');
+      btn('調べる').click();
+      go(1.2);
+      await sleep(340);
+      take();
+      go(3.9);
+      btn('調べる').click();
+      ok('飛んだ直後の「調べる」は、いまの文', take().split('｜')[0], 'pause,sentence She never returned it.');
+      btn('調べる').click();
+      await sleep(340);
+      await late(2, nm, 6);
       // 拾った文のカードを出したまま、もう一度・日本語を見る
       take();
       btn('もう一度').click();

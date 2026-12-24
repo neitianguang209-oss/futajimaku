@@ -1135,6 +1135,7 @@ svg .f { fill: currentColor; }
   ];
   const RATES = [0.5, 0.7, 0.85, 1, 1.25, 1.5];
   const SLOW = 0.7;
+  const LATE = 0.3; // 人の指は、決めてからこれくらい(秒)おくれて届く
   const HUES = ['#ffd27f', '#8fd8ff', '#a8eb9c', '#ffadc4', '#cdb8ff', '#f3f08a', '#7fe6d2', '#ffb48a']; // 人ごとの色
   const same = (t) => (t || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -1218,8 +1219,8 @@ svg .f { fill: currentColor; }
     let from = null; // 指を置いた所
     function land(p, t) {
       from = { id: p.identifier, x: p.clientX, y: p.clientY };
-      // 設定・一覧と、いつも出ている丸いボタンは、そのまま押せる
-      aim = panel.contains(t) || left.contains(t) || right.contains(t) ? null : missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
+      // 設定・一覧・丸いボタン・帯の上は、そのまま押せる
+      aim = [panel, left, right, top, midb, bottom].some((x) => x.contains(t)) ? null : missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
     }
     wrap.addEventListener('touchstart', (e) => land(e.changedTouches[0], e.target), { passive: true, capture: true });
     wrap.addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && land(e, e.target), true);
@@ -1331,13 +1332,15 @@ svg .f { fill: currentColor; }
     }
     // もう一度: 1回押すと今の文の頭から。続けて2回押すと1つ前の文、3回ならもう1つ前。「ゆっくり」も同じで、その文だけゆっくり流す
     let pressed = { s: 0, slow: false, at: -1e9 }; // 前に押したときの文の頭
+    // 押そうと決めてから指が届くまでに進んだ分をひいた、いまの時刻。次の文が始まった直後に押しても、聞いていた文を選べる
+    const heard = () => timeNow() - (!sel && !loop && ad.playing() ? LATE * rate : 0);
     function again(slow) {
       buzz();
       wake();
-      const t = timeNow();
+      const t = heard();
       const ever = !!(loop && loop.ever);
       closeWord(ever); // くり返しをやめるときは、流れていたなら続きから
-      if (!us.length) {
+      if (!us.length || (!loop && t < us[0].s - LATE * rate - 0.05)) {
         ad.seek(Math.max(0, ad.time() - 5));
         ad.play();
         return toast('5秒戻る');
@@ -1369,14 +1372,15 @@ svg .f { fill: currentColor; }
     for (const [b, slow] of [[bAgain, false], [bSlow, true]]) {
       b.addEventListener('pointerdown', () => {
         held = false;
+        const at = heard();
         clearTimeout(holdT);
         holdT = setTimeout(() => {
-          const u = us.length ? (loop ? loop.u : C.backTo(us, timeNow(), false)) : null;
-          if (!u) return;
+          const pick = () => (loop ? loop.u : C.backTo(us, at, false));
+          if (!pick()) return;
           held = true;
           buzz();
-          closeWord(false);
-          play(u, slow, true);
+          closeWord(false); // カードのあいだに届いた字幕に替わることがあるので、選ぶのは閉じてから
+          play(pick() || us[0], slow, true);
           toast('この文をくり返します(押すとやめる)', 1800);
         }, 520);
       });
@@ -1606,7 +1610,7 @@ svg .f { fill: currentColor; }
     // 人の指は、決めてから0.2〜0.3秒おくれて届く。そのあいだに字幕が替わったり動いたりしていたら、消えた方を押したことにする
     let drawn = { a: [], b: [], A, B }; // いま描いてある文と、その番号がさす字幕
     const acts = new WeakMap(); // 押せる物 → 押したときの動き
-    let gone = null; // 替わる前にあった、押せる物とその場所 { at, es, rs }
+    let gone = []; // 替わる前にあった、押せる物とその場所 { at, i, es, rs }。続けて2回替わることがあるので、少し前の分まで。古い順
     let aim = null; // 指を置いた所からみて、ねらっていた物の動き
     const TAPS = '.w, .nm, .was';
     function tappable(e, f) {
@@ -1619,18 +1623,22 @@ svg .f { fill: currentColor; }
       aim = null;
       if (g && !rest) g();
     }
+    const justGone = () => gone.filter((g) => performance.now() - g.at <= LATE * 1000);
     function keepOld() {
       // 入れ替える前の字幕と、くり返しの折り返しで一瞬だけ見えるとなりの文は、覚えない
       if (sel || drawn.A !== A || (loop && !drawn.a.some((i) => i >= loop.u.i && i <= loop.u.j))) return;
       const es = [...subs.querySelectorAll(TAPS)];
-      if (es.length) gone = { at: performance.now(), es, rs: es.map((e) => e.getBoundingClientRect()) };
+      gone = justGone();
+      if (es.length) gone.push({ at: performance.now(), i: drawn.a.length ? drawn.a[0] : -1, es, rs: es.map((e) => e.getBoundingClientRect()) });
     }
     function missed(x, y) {
-      if (!gone || sel || performance.now() - gone.at > 300) return null;
-      // 重なっている所は、あとから描いた方が上
-      for (let k = gone.es.length - 1; k >= 0; k--) {
-        const r = gone.rs[k];
-        if (r.width && x >= r.left - 2 && x <= r.right + 2 && y >= r.top && y <= r.bottom) return acts.get(gone.es[k]);
+      if (sel) return null;
+      for (const g of justGone()) {
+        // 重なっている所は、あとから描いた方が上
+        for (let k = g.es.length - 1; k >= 0; k--) {
+          const r = g.rs[k];
+          if (r.width && x >= r.left - 2 && x <= r.right + 2 && y >= r.top && y <= r.bottom) return acts.get(g.es[k]);
+        }
       }
       return null;
     }
@@ -1830,6 +1838,7 @@ svg .f { fill: currentColor; }
           to = Math.max(sel.to, w.n);
         }
       }
+      if (sel && sel.i === w.i && sel.from === from && sel.to === to) return; // もう出ている
       sel = { i: w.i, from, to, was };
       mark();
       openWord(words.slice(from, to + 1).map((x) => x.t).join(''), '', null, id);
@@ -1953,7 +1962,7 @@ svg .f { fill: currentColor; }
     const known = new Map(); // もう調べた文 → 答え
     function openLine(at) {
       if (at === undefined && sel && sel.line) return closeWord(true); // もう一度押すと閉じる
-      const i = at !== undefined ? at : sel && sel.i >= 0 ? sel.i : cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
+      const i = at !== undefined ? at : sel && sel.i >= 0 ? sel.i : inView();
       if (i < 0 || !A[i]) return toast('調べる文がまだありません');
       bring(i, { a: [i], b: linked([i]), A, B });
       sel = { was: stop(), i, from: -1, to: -1, line: true };
@@ -2027,12 +2036,16 @@ svg .f { fill: currentColor; }
       card.classList.remove('on');
       words.forEach((x) => x.el && x.el.classList.remove('sel'));
       shown = '';
+      gone = [];
+      drawn = { a: [], b: [], A: null, B: null }; // カードの文から、いまの文へ描き直すのは「替わった」に数えない
       const l = late;
       late = {};
+      if (l.subs) api.setSubs(...l.subs);
       if (l.a) api.fill(l.a);
       if (l.easy !== undefined) api.setEasy(l.easy);
       if (l.b) api.patch(l.b);
       if (l.who !== undefined) api.setWho(l.who);
+      if (l.idiom !== undefined) api.setIdiom(l.idiom);
       if (resume && was) ad.play();
     }
     let late = {}; // カードを開いているあいだに届いた物。閉じてから入れ替える
@@ -2064,9 +2077,14 @@ svg .f { fill: currentColor; }
         toast((e && e.message) || '保存できませんでした', 2200);
       }
     }
-    // いまの文(消えていれば直前の文)を、まるごと保存
+    // いま見ている文。消えていれば直前の文、次の文に替わった直後なら見ていた文(ボタンで飛んだときは、いまの文)
+    function inView() {
+      const g = !sel && ad.playing() && justGone().find((x) => A[x.i] && Math.abs(timeNow() - A[x.i].e) < 0.6);
+      return g ? g.i : cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
+    }
+    // 見ている文を、まるごと保存
     async function saveLine() {
-      let i = cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
+      const i = inView();
       if (i < 0 || !A[i]) return toast('保存する文がありません');
       const u = unitOf(i);
       const was = A.slice(u.i, u.j + 1).flatMap((c) => c.ss.map((x) => x.was)).filter(Boolean).join(' ');
@@ -2474,7 +2492,8 @@ svg .f { fill: currentColor; }
       us = units();
       if (s >= 0) peeked = find(A, s);
       if (l) loop.u = us[find(us, l.s)] || l;
-      hold = gone = aim = null;
+      hold = aim = null;
+      gone = [];
       words = [];
       shown = '';
       fresh();
@@ -2489,7 +2508,7 @@ svg .f { fill: currentColor; }
       // 字幕を入れる。a=上の段、b=下の段。どちらも { id, lang, label, cues } か null
       setSubs(a, b, more) {
         late = {};
-        closeWord(true);
+        if (sel) return void (late.subs = [a, b, more]); // 読んでいるカードを、かってに閉じない
         endLoop();
         info = { ...info, a, b, ...(more || {}) };
         E = W = I = null; // 名前・やさしい言い方・熟語は、このあとで入れ直してもらう
@@ -2500,7 +2519,8 @@ svg .f { fill: currentColor; }
         link = C.pair(A, B);
         us = units();
         peeked = -1;
-        hold = gone = aim = null;
+        hold = aim = null;
+        gone = [];
         words = [];
         cur = { a: [], b: [] };
         look();
@@ -2532,6 +2552,7 @@ svg .f { fill: currentColor; }
       },
       // 熟語・決まり文句(上の I の形)
       setIdiom(m) {
+        if (sel && late.subs) return void (late.idiom = m);
         I = m;
         if (sel) return; // カードを閉じると描き直す
         shown = '';
