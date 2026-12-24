@@ -434,10 +434,14 @@ final class FlowTests: XCTestCase {
             if name == "プライム" { see("続きからの住所で、その場所から始まる") { $0.n("t") > 118 } }
             // どこまで見たかは15秒ごとに覚える。20秒を過ぎてから止める
             see("\(name): しばらく見る", 60) { $0.n("t") > (name == "プライム" ? 145 : 45) }
-            let t = now.n("t")
-            tell("drop")
-            pause(1)
-            see("\(name): 止められても、見ていた所からひとりでに開き直す", 60) { $0.ready && $0.full && $0.n("t") > t - 20 && $0.n("t") < t + 40 }
+            let (t, pid) = (now.n("t"), now.i("pid"))
+            tell("drop", quick: true)
+            // 遅い台では、新しい中身が立ち上がるまでに20秒ほどかかる。替わる前の様子を見てしまわないように、中身の番号も確かめる
+            see("\(name): 止められても、見ていた所からひとりでに開き直す", 90) { v in
+                guard v.i("pid") > 0, v.i("pid") != pid, v.ready, v.full else { return false }
+                return v.n("t") > t - 20 && v.n("t") < t + 40
+            }
+            log("・読み込みの動き:\n    " + (now.o["loads"] as? [String] ?? []).suffix(12).joined(separator: "\n    ") + "\n    記録: \(now.o["logs"] ?? "")")
             shot("fukki-\(name == "Netflix" ? "nf" : "pv")")
         }
     }

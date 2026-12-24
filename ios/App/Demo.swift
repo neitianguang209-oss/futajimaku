@@ -33,6 +33,21 @@ enum Demo {
         if zooms.count > 60 { zooms.removeFirst() }
     }
 
+    private static let born = Date()
+    private static var loads: [String] = [] // ページの読み込みの変わり目「ミリ秒 読み込み中か 中身の番号/これから出る中身の番号 住所」
+
+    private static func pid(_ w: WKWebView, _ key: String = "_webProcessIdentifier") -> Int {
+        w.responds(to: NSSelectorFromString(key)) ? (w.value(forKey: key) as? NSNumber)?.intValue ?? 0 : -1
+    }
+
+    private static func load(_ s: Shell) {
+        guard let w = s.site?.web else { return }
+        let x = "\(w.isLoading ? "読込中" : "－") \(pid(w))/\(pid(w, "_provisionalWebProcessIdentifier")) \(w.url?.absoluteString ?? "なし")"
+        if loads.last?.hasSuffix(x) == true { return }
+        loads.append("\(Int(Date().timeIntervalSince(born) * 1000)) " + x)
+        if loads.count > 40 { loads.removeFirst() }
+    }
+
     private static func file(_ name: String) -> String { (try? String(contentsOfFile: root + "/test/pages/" + name, encoding: .utf8)) ?? "" }
 
     /// 台本より先に、2つの世界へ差し込む物
@@ -71,7 +86,7 @@ enum Demo {
             case "home": s.goHome()
             case "look": _ = s.look(x)
             case "drop": // 端末の都合で、ページの中身が止められたことにする
-                if let p = s.site?.web.value(forKey: "_webProcessIdentifier") as? NSNumber, p.int32Value > 0 { kill(p.int32Value, SIGKILL) }
+                if let w = s.site?.web, pid(w) > 0 { kill(pid_t(pid(w)), SIGKILL) }
             default: break
             }
         }
@@ -99,7 +114,7 @@ enum Demo {
             s.open(k, u)
         }
         Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
-        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { if let shell { zoom(shell) } } }
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { if let shell { zoom(shell); load(shell) } } }
     }
 
     private static func tick() {
@@ -127,6 +142,9 @@ enum Demo {
         o["light"] = web.traitCollection.userInterfaceStyle == .light
         o["tone"] = [tone(rail), tone(shell.view)]
         o["zooms"] = zooms
+        o["loads"] = loads
+        o["pid"] = pid(web)
+        o["logs"] = (Keep.shared.json("logs") as? [[String: Any]] ?? []).prefix(4).map { "\($0["kind"] ?? "") \($0["n"] ?? "") \($0["t"] ?? "")" }
         let write = {
             since = nil
             guard JSONSerialization.isValidJSONObject(o), let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
