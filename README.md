@@ -17,8 +17,10 @@ python -I test/sites.py           # 3つのサービスのつなぎ役(作りも
 python -I test/yt_flow.py iphone  # 本物の YouTube(ログインなし。字幕だけ作りもの)で、開いて・閉じて・次へ送るまで
 python -I test/home.py            # ホームの画面
 python -I test/touch.py           # 指の押し方(本物の指の知らせを送る。2回押し・1回押し)
+python -I test/ura.py             # 裏側(作りものの控えと AI・早回しの時計で、Edge Function の中身をそのまま動かす)
 ```
 
 - サービスごとの違いは `src/sites/*.js` だけに書く。ページの中身を読む側は `src/hook.js`、画面の側は `src/view.js`・`src/ui.js`
 - アプリの組み立てはクラウドの Mac(`.github/workflows/ios.yml`)。同じ所で、iPhone・iPad のシミュレーターを使った確かめ(`ios/UITests`)も動く
-- 裏側は Supabase の `futa_api`(表現・続きから・記録)と、関数 `futajimaku`(単語の説明・訳)
+- 裏側は Supabase の `futa_api`(表現・続きから・記録)と、関数 `futajimaku`(単語の説明・訳・だれのセリフか・やさしい英語)。関数は、GitHub のコミットを指す1行の `import` で置いてある(直したら、新しいコミットを指すように置き直す。先に裏側、あとから台本の順)
+- だれのセリフか: 大きい AI が台本の全部から人の一覧を作り、1行ずつに番号を付ける。大きい AI は無料で使える回数が少ない(1日に20回ずつ、日本時間の17時ごろに戻る)ので、小さい AI は「3回とも同じ答え」の所だけを出す。一覧には `sig`(しるし)が付いていて、アプリが持つ一覧と裏側の一覧が食いちがうと `{need:'cast'}` を返す

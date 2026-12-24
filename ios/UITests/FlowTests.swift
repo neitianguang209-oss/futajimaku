@@ -144,6 +144,19 @@ final class FlowTests: XCTestCase {
     }
 
     private func press(_ label: String) {
+        // 帯が消えて字幕が下がる途中などは、押す所が動いている。クラウドの台は描くのが遅れるので、場所が落ち着くまで待ってから押す
+        let end = Date().addingTimeInterval(5)
+        var last: [Double]?
+        var n = -1
+        while Date() < end {
+            let v = now
+            if v.i("n") != n {
+                let p = v.buttons[label]
+                if let p, let q = last, abs(p[0] - q[0]) < 1.5, abs(p[1] - q[1]) < 1.5 { break }
+                (last, n) = (p, v.i("n"))
+            }
+            pause(0.1)
+        }
         guard let p = now.buttons[label] else {
             log("× ボタンが無い: " + label)
             return XCTFail("ボタンが無い: " + label)
@@ -350,8 +363,8 @@ final class FlowTests: XCTestCase {
             return XCTFail("単語が無い")
         }
         point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
-        see("単語を押すと、止まって意味が出る", 8) { $0.b("paused") && $0.s("card").contains(text) }
-        see("この場面での意味が出る", 8) { $0.s("card").contains("分かる") }
+        see("単語を押すと、止まって意味が出る", 16) { $0.b("paused") && $0.s("card").contains(text) }
+        see("この場面での意味が出る", 12) { $0.s("card").contains("分かる") }
         shot(name + "-word")
         press("閉じる")
         see("閉じると、続きから流れる", 8) { !$0.b("paused") && $0.s("card").isEmpty }

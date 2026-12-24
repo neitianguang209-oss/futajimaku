@@ -601,19 +601,32 @@
     ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
     ui.setWho({ cast, at: said });
     const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+    // 動きが終わって、同じ場所に落ち着くまで待つ(遅い台では、.22秒の動きに何秒もかかることがある)
+    const calm = async (...s) => {
+      const at = () => s.map((x) => ['top', 'bottom'].map((k) => $(x).getBoundingClientRect()[k].toFixed(1))).join();
+      await sleep(420);
+      for (let k = 0, was = ''; k < 40; k++) {
+        const x = at();
+        if (x === was) return;
+        was = x;
+        await frame();
+        await sleep(150);
+      }
+    };
     const gap = async (f) => {
       go(4);
       T.play = false;
       $('.wrap').classList.contains('bars') || tap(480, 60);
-      await sleep(420); // 帯が出きって、字幕が上がりきるまで
+      await sleep(320); // 1回押しと分かるまで
+      await calm('.subs');
       f();
-      await sleep(420);
+      await calm('.subs', '.card');
       const [c, l] = [$('.card').getBoundingClientRect(), $('.subs').getBoundingClientRect()];
       shut();
-      return Math.round(l.top - c.bottom);
+      const x = Math.round(l.top - c.bottom);
+      return x >= 0 && x < 16 ? 'すぐ上' : [x, c.top, c.bottom, l.top, l.bottom, innerHeight, visualViewport.height].map(Math.round).join('/');
     };
-    const far = [await gap(() => root.querySelector('.nm').click()), await gap(() => root.querySelector('.w').click())];
-    ok('帯が出ているときに押しても、カードは字幕のすぐ上に出る(名前・単語)', far.every((x) => x >= 0 && x < 16), true);
+    ok('帯が出ているときに押しても、カードは字幕のすぐ上に出る(名前・単語)', [await gap(() => root.querySelector('.nm').click()), await gap(() => root.querySelector('.w').click())], ['すぐ上', 'すぐ上']);
     go(13.5);
     root.querySelector('.nm').click();
     ok('AI が当てた役目を、字幕に書いてあるとは言わない', [$('.card h3').textContent, /^AI が台本から/.test($('.card .tip').textContent)], ['店員', true]);
