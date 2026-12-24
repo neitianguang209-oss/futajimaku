@@ -850,6 +850,10 @@
       btn('調べる').click();
       ok('替わった直後の「調べる」は、見ていた文', take().split('｜')[0], 'pause,sentence Dana borrowed the ladder.');
       btn('調べる').click();
+      ui.toast('前の知らせ', 5000);
+      btn('調べる').click();
+      ok('カードを開くと、前の知らせは引っ込む', $('.toast').classList.contains('on'), false);
+      btn('調べる').click();
       go(1.2);
       await sleep(490);
       take();

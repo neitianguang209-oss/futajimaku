@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "ふたじまく",
   "description": "YouTube・Netflix・プライム・ビデオに、英語と日本語の字幕を2つ同時に出す、自分専用の道具。",
-  "version": "2026.1225.705",
+  "version": "2026.1225.731",
   "minimum_chrome_version": "121",
   "icons": { "32": "icons/favicon-32.png", "192": "icons/icon-192.png" },
   "action": { "default_title": "ふたじまくのホームを開く", "default_icon": { "32": "icons/favicon-32.png", "192": "icons/icon-192.png" } },

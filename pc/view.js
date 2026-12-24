@@ -1907,6 +1907,7 @@ svg .f { fill: currentColor; }
       card.replaceChildren(el('div', 'hd', el('h3', '', title, small ? el('small', '', small) : null), button('ib', '閉じる', () => closeWord(true), icon('close'))), ...kids.filter(Boolean));
       bars(false);
       mark();
+      if (!card.classList.contains('on')) toastEl.classList.remove('on'); // 前の知らせが、カードの字にかぶらないように
       card.classList.add('on');
     }
     // 名前を押した: どんな人か
