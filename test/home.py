@@ -23,12 +23,14 @@ window.__info = { app: '1.0 (1)', level: 1, ver: '202612230338', phone: true, ke
     { service: 'prime', video: 'B0AAAA1111', title: 'とても長い題名の映画がここに入ったときに二行までで切れるかどうかを見るための題名(字幕版)その二', part: '', url: 'https://www.amazon.co.jp/gp/video/detail/B0AAAA1111/', t: 5600, dur: 5700, at: Date.now() / 1000 - 5000 },
   ] };
 if (sessionStorage.look) __info.look = sessionStorage.look;
+if (sessionStorage.prefs) __info.prefs = JSON.parse(sessionStorage.prefs);
 window.webkit = { messageHandlers: { futaHome: { async postMessage(m) {
   __calls.push(m);
   if (m.name === 'hello') return JSON.parse(JSON.stringify(__info));
   if (m.name === 'update') return { ver: '202612230338', changed: false };
   if (m.name === 'clip') return false;
   if (m.name === 'look') __info.look = sessionStorage.look = m.body.style;
+  if (m.name === 'prefs') sessionStorage.prefs = JSON.stringify((__info.prefs = m.body.value));
   return true;
 } } } };
 '''
@@ -325,6 +327,14 @@ def main():
         t.js("__info.look = 'auto'; futaShown()")
         time.sleep(0.4)
         check('渡すのは1回だけ', seen(t) == [D, D, L + ',' + D] and told(t) == ['light'], [seen(t), told(t)])
+        # 古いアプリの字幕の画面(設定)で選んであった分も、入れ替えたあとに残る。ほかの設定は変えない
+        t = tab('test-key', dark=True)
+        t.js("sessionStorage.look = 'auto'; sessionStorage.prefs = JSON.stringify({ light: 'light', size: 1.36, easy: 2 })")
+        again(t)
+        kept = lambda: json.loads(t.js("sessionStorage.prefs"))
+        check('字幕の画面で選んだ明るさも、アプリを入れ替えたあとに残る', seen(t) == [L, L, L + ',' + L] and told(t) == ['light'] and kept() == {'light': 'auto', 'size': 1.36, 'easy': 2}, [seen(t), told(t), kept()])
+        again(t)
+        check('その受け渡しも1回だけ', told(t) == [] and not t.js("__calls.some((x) => x.name === 'prefs')"), [told(t), kept()])
         check('例外なし(新しいアプリ)', not t.logs, t.logs)
         # ブラウザでは、このページだけ。説明も帯も要らない
         t = tab(app=False, dark=True)

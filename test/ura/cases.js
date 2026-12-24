@@ -330,6 +330,107 @@ window.C = (() => {
       eq('相手に、本人のことを何も書かない', [...new Set(L.log.filter((x) => x[0] === 'wiki').map((x) => x[3]))], ['{"User-Agent":"futajimaku/1.0 (personal subtitle reader)"}']);
     },
 
+    async AIが断る作品(eq) {
+      const block = { chunks: [{ after: 3000, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] };
+      const good = { ms: 5000, text: JSON.stringify(CAST) };
+      L.reset({ speed: 200 });
+      L.ai = () => block;
+      eq('一覧: 読めない台本だと返す', (await app(cast())).r, { error: 'AI が読めない台本です' });
+      const b = await app(cast());
+      eq('一覧: 次からは頼まずに、待ってもらう', [b.r.no, b.r.later > 10000, L.calls.length], [1, true, 3]);
+      L.cache.set('wh1:netflix-x:no', { until: L.now() - 1 });
+      L.ai = () => good;
+      eq('一覧: 時間がたったら、もう一度ためす', names((await app(cast())).r), 'ダナ,ミロ,サラ');
+      L.reset({ speed: 200 });
+      L.ai = () => ({ ms: 5000, text: 'すみません、お手伝いできません。' });
+      await app(cast());
+      eq('一覧: 読めない答えばかりのときも同じ', (await app(cast())).r.no, 1);
+      L.reset({ speed: 200 });
+      L.ai = (m) => (/3\.6/.test(m) ? block : { status: 503, body: '{}' });
+      eq('一覧: ほかの AI が混んでいるだけなら、あとでまた来てもらう', [(await app(cast())).r.error, L.cache.has('wh1:netflix-x:no')], ['AI が混み合っています', false]);
+      L.reset({ speed: 200 });
+      put();
+      L.ai = () => block;
+      const c = (await app(lines(0, 60))).r;
+      const k = L.calls.length;
+      eq('行: だれも答えられない所は、名前の無いまま控える', [c.n.length, count(c), !!c.lite, who((x) => big(x.model))], [60, 0, true, 3]);
+      await app(lines(0, 60));
+      eq('行: 同じ所を、何度も頼まない', L.calls.length, k);
+      L.reset({ speed: 200 });
+      put();
+      L.ai = (m) => (big(m) ? block : { ms: 4000, text: ans(0, 60) });
+      const d = (await app(lines(0, 60))).r;
+      eq('行: 大きい AI だけが断ったら、小さい AI の答えを使う', [count(d), d.sure[0]], [60, '1']);
+    },
+
+    async 考えすぎて切れるAI(eq) {
+      L.reset({ speed: 200 });
+      L.ai = (m) => (/3\.6/.test(m) ? { chunks: [{ after: 95000, text: '{"cast":[', fin: 'MAX_TOKENS' }] } : { ms: 45000, text: JSON.stringify(CAST) });
+      await app(cast());
+      const k = L.calls.length;
+      const b = await app(cast());
+      eq('次は、ほかの AI から頼む', [names(b.r), /3\.6/.test(L.calls[k].model)], ['ダナ,ミロ,サラ', false]);
+      // すぐに切れただけなら、休ませない(ほかの AI で間に合う)
+      L.reset({ speed: 200 });
+      put();
+      L.ai = (m) => (big(m) ? { chunks: [{ after: 2000, raw: err }] } : { ms: 3000, text: ans(0, 60) });
+      eq('短い混雑でも名前は出る', count((await app(lines(0, 60))).r), 60);
+    },
+
+    async 大きいAIの分を残す(eq) {
+      const secret = [{ k: 'gemini_key', v: 'KEY' }, { k: 'gemini_models', v: JSON.stringify({ text: ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'] }) }];
+      const e = { action: 'explain', word: 'go', line: 'We need to go now.', lang: 'en', ja: 'もう行かないと' };
+      const mean = '{"word":"go","mean":"行く","note":""}';
+      L.reset({ speed: 60, secret });
+      L.ai = () => ({ ms: 5300, text: mean });
+      eq('言葉の意味: 遅いだけなら、大きい AI に頼まない', [(await L.gate(e)).body.mean, who((c) => big(c.model))], ['行く', 0]);
+      L.reset({ speed: 60, secret });
+      L.ai = (m) => (big(m) ? { ms: 900, text: mean } : { status: 503, body: '{}' });
+      eq('言葉の意味: 小さい AI が全部だめなら、1回だけ頼む', [(await L.gate(e)).body.mean, L.calls.map((c) => c.model.slice(7))], ['行く', ['3.5-flash-lite', '3.1-flash-lite', '3.5-flash-lite', '3.5-flash']]);
+      L.reset({ speed: 60, secret });
+      L.ai = () => ({ status: 503, body: '{}' });
+      await L.gate({ action: 'yaku', lang: 'en', title: 'X', lines: ['Hello there.'] });
+      eq('朝の配信が使う AI には、手を付けない', [who((c) => /3\.8/.test(c.model)), who((c) => big(c.model))], [0, 2]);
+    },
+
+    async つながらないとき(eq) {
+      const e = { action: 'explain', word: 'go', line: 'We need to go now.', lang: 'en', ja: 'もう行かないと' };
+      L.reset({ speed: 60, dbDown: true });
+      L.ai = () => ({ ms: 900, text: '{"word":"go","mean":"行く","note":""}' });
+      const a = await L.gate(e);
+      eq('控えの置き場が止まっているだけなら、合言葉のせいにしない', [a.status, a.body.error], [502, 'いまはつながりません']);
+      L.dbDown = false;
+      eq('戻れば通る', (await L.gate(e)).body.mean, '行く');
+      L.reset({ speed: 60, secret: [] });
+      L.ai = () => ({ ms: 900, text: '{"word":"go","mean":"行く","note":""}' });
+      const w = L.worker();
+      eq('鍵を読めなかったとき', (await L.gate(e, { worker: w })).body.error, 'いまは AI につながりません');
+      L.secret = [{ k: 'gemini_key', v: 'KEY' }];
+      eq('次の頼みでは、鍵を読み直す', (await L.gate(e, { worker: w })).body.mean, '行く');
+    },
+
+    async 半分の答え(eq) {
+      const S = Array.from({ length: 40 }, (_, i) => 'Line number ' + i);
+      const ask = (c) => c.text.split('セリフ ===\n')[1].split('\n').map((x) => +/^\d+/.exec(x)[0]);
+      L.reset({ speed: 60 });
+      L.ai = (m, c, nth, tot) => {
+        const xs = ask(c).map((i) => JSON.stringify({ i, ja: '訳' + i }));
+        return tot < 3 ? { chunks: [{ after: 1500, text: xs.slice(0, 8).join('\n') + '\n' }, { after: 100, raw: err }] } : { ms: 1500, text: xs.join('\n') };
+      };
+      eq('訳: 2回続けて切れても、残りを頼む', (await L.gate({ action: 'yaku', lang: 'en', title: 'X', lines: S })).body.items.length, 40);
+      L.reset({ speed: 60 });
+      L.ai = () => ({ ms: 1500, text: '{"i":0,"t":"I was late."}\n{"i":0,"t":"So I ran."}\n{"i":1,"t":"Stop it."}\n{"i":1,"t":"Stop it."}\n{"end":1}' });
+      eq('やさしい英語: 1つの文を2行に分けて返したら、つなげる', (await L.gate({ action: 'yaku', to: 'easy', level: 2, lines: ['Running behind, I sprinted.', 'Knock it off.'] })).body.items, [{ i: 0, t: 'I was late. So I ran.' }, { i: 1, t: 'Stop it.' }]);
+      L.reset({ speed: 200 });
+      L.cache.set('wh1:netflix-x:cast', { cast: Array.from({ length: 13 }, (_, i) => ({ n: i + 1, ...person('人' + i) })), ja: 1 });
+      L.ai = (m) => (big(m) ? { chunks: [{ after: 5000, text: ans(0, 50, () => 12) + '\n50 1' }, { after: 100, raw: err }] } : { status: 503, body: '{}' });
+      const r = (await app(lines(0, 60))).r;
+      eq('行: 切れた最後の行は、番号が欠けているかもしれないので使わない', [r.n[49], r.n[50], r.sure[50]], [12, 0, '0']);
+      const { readWho } = L.worker().x;
+      const m = readWho('0 2\n0 3\n1 2\n1 2\n2 1', 0, 3, CAST.cast);
+      eq('行: 同じ行に、ちがう人が2度書いてあれば「?」', [0, 1, 2].map((i) => m.get(i).c + (m.get(i).q ? '?' : '')), ['2?', '2', '1']);
+    },
+
     async 前からある訳と意味(eq) {
       const S = ['Hello there.', 'We need to go now.', 'Where is Dana?'];
       L.reset({ speed: 60 });

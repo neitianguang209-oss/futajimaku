@@ -200,19 +200,29 @@
     tell('touchend', [], thumb);
     await sleep(300);
     ok('置いていた親指を離しても、押したことにならない', [take(), $('.wrap').classList.contains('bars')], ['', now3]);
-    // 親指を置いたままだと、ボタンや単語に click が来ない。指を離した知らせで動かす
-    const lift = (e, held, dx = 0) => {
+    // iPhone は、押しているあいだに字幕が替わったときや、親指を置いたままのときに、click をくれない。指を離した知らせで動かす。
+    // held=親指を置いたまま、dx=置いてからずらした分、mid=置いてから離すまでにすること、still=離しても cancel できない(流れている最中)
+    const lift = (e, held, dx = 0, mid = null, still = false) => {
       const r = e.getBoundingClientRect();
-      const ev = Object.assign(new Event('touchend', { bubbles: true, cancelable: true, composed: true }), { touches: held ? [{ identifier: 20, target: $('.touch') }] : [], changedTouches: [{ identifier: 31, target: e, clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2 }] });
-      e.dispatchEvent(ev);
-      return ev.defaultPrevented;
+      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+      const one = (n, x1, cancelable) => {
+        const ev = Object.assign(new Event(n, { bubbles: true, cancelable, composed: true }), { touches: held ? [{ identifier: 20, target: $('.touch') }] : [], changedTouches: [{ identifier: 31, target: e, clientX: x1, clientY: y }] });
+        e.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      };
+      one('touchstart', x, true);
+      if (mid) mid();
+      return one('touchend', x + dx, !still);
     };
     const jump = btn('次の文');
     go(13);
     take();
     ok('親指を置いたままでも、ボタンが押せる', [lift(jump, true), take()], [true, 'seek 19.90']);
     go(13);
-    ok('親指が無ければ、click に任せる(2回動かさない)', [lift(jump, false), take()], [false, '']);
+    ok('親指が無くても、指を離した知らせで1回だけ動く(click は止める)', [lift(jump, false), take()], [true, 'seek 19.90']);
+    go(13);
+    take();
+    ok('流れている最中に離したら、押したことにしない', [lift(jump, false, 0, null, true), take()], [false, '']);
     ok('ボタンの外で離したら、押したことにしない', [lift(jump, true, 300), take()], [false, '']);
     lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
     ok('親指を置いたままでも、単語が押せる', [$('.card').classList.contains('on'), $('.card h3').textContent, T.play], [true, 'just', false]);
@@ -649,6 +659,88 @@
     };
     ok('まだ話していない人のことは、教えない', await about(2, 'Dana'), '');
     ok('もう話した人の名前を押すと、どんな人かも出る(姓・’s つき)', [await about(5, 'Carter'), await about(8, 'John'), await about(8, 'car'), await about(8, 'King')], ['ジョン', 'ジョン', '', '']);
+    {
+      // 家族の名字・敬称・ふつうの語は、だれか1人のことにしない
+      const kin = [['ジョアン', 'Joanne Corliss'], ['デール', 'Dale Corliss'], ['レン', 'Wren Corliss'], ['ハドソンさん', 'Mrs. Hudson'], ['老人', 'Old Man'], ['女王', 'Elizabeth I']].map(([name, full], i) => ({ n: i + 1, name, full, who: '', tags: [] }));
+      ui.setSubs({ ...a, cues: ['Is Mr. Corliss home?', 'Joanne told Hudson.', 'Mrs. Smith is home.', 'The Old Man knows.', 'Well, I know.'].map((t, i) => ({ s: i * 3 + 1, e: i * 3 + 3, t })) }, null);
+      ui.setWho({ cast: kin, at: { '0|0': { c: 1 }, '1|0': { c: 4 }, '2|0': { c: 5 }, '3|0': { c: 6 }, '4|0': { c: 1 } } });
+      ok('同じ名字の人が何人もいれば、だれとも言わない', [await about(2, 'Corliss'), await about(14, 'I')], ['', '']);
+      ok('Mrs・The・Old・Man は、人の名前と見ない', [await about(8, 'Mrs'), await about(11, 'The'), await about(11, 'Old'), await about(11, 'Man')], ['', '', '', '']);
+      ok('1人に決まる名前は、いままでどおり', [await about(5, 'Joanne'), await about(5, 'Hudson')], ['ジョアン', 'ハドソンさん']);
+
+      // 指を置いた瞬間に字幕が替わっても、消えた方の単語の意味が出る(見て決めてから指が届くまで、0.2〜0.3秒かかる)
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 3, t: 'Dana borrowed the ladder.' }, { s: 3, e: 5, t: 'She never returned it.' }, { s: 8, e: 10, t: 'Typical.' }] }, null);
+      ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 } } });
+      const word = (t) => [...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === t);
+      const card1 = () => [$('.card').classList.contains('on') ? $('.card h3').firstChild.textContent : '', la()];
+      const spot = (e) => {
+        const r = e.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      };
+      const poke = ([x, y]) => {
+        const e = root.elementFromPoint(x, y);
+        for (const n of ['touchstart', 'touchend']) e.dispatchEvent(Object.assign(new Event(n, { bubbles: true, cancelable: true, composed: true }), { touches: [], changedTouches: [{ identifier: 41, target: e, clientX: x, clientY: y }] }));
+        return e.className;
+      };
+      T.play = true;
+      go(2);
+      take();
+      lift(word('ladder'), false, 0, () => go(3.5));
+      ok('押しているあいだに字幕が替わっても、押した単語の意味が出る', [...card1(), take().split(',')[0]], ['ladder', '（ジョン）Dana borrowed the ladder.', 'pause']);
+      shut();
+      go(3.6);
+      ok('閉じると、いまの字幕に戻る', [la(), T.play], ['（デイナ）She never returned it.', true]);
+      go(2);
+      let p = spot(word('ladder'));
+      go(3.5);
+      poke(p);
+      ok('替わった直後に届いた指は、消えた方の単語', card1(), ['ladder', '（ジョン）Dana borrowed the ladder.']);
+      shut();
+      go(4);
+      p = spot(word('returned'));
+      go(6);
+      ok('字幕が消えた直後も同じ', [poke(p), ...card1()], ['touch', 'returned', '（デイナ）She never returned it.']);
+      shut();
+      go(2);
+      lift(root.querySelector('.nm'), false, 0, () => go(3.5));
+      ok('名前を押しているあいだに替わっても、その人とそのセリフ', card1(), ['ジョン', '（ジョン）Dana borrowed the ladder.']);
+      shut();
+      go(2);
+      go(4);
+      await sleep(340);
+      lift(word('returned'), false);
+      ok('替わってしばらくしてからの指は、いまの字幕の単語', card1(), ['returned', '（デイナ）She never returned it.']);
+      shut();
+      go(4);
+      p = spot(word('returned'));
+      go(6);
+      await sleep(340);
+      const was2 = $('.wrap').classList.contains('bars');
+      poke(p);
+      await sleep(300);
+      ok('字幕が消えてしばらくしたら、ふつうの1回押し', [card1()[0], $('.wrap').classList.contains('bars')], ['', !was2]);
+      // まん中の2回押しが、出ている再生ボタンに当たったとき
+      $('.wrap').classList.contains('bars') || (await sleep(100), tap(480, 60), await sleep(300));
+      T.play = true;
+      take();
+      lift(btn('再生・一時停止'), false);
+      lift(btn('再生・一時停止'), false);
+      ok('再生ボタンの2回押しは、1回と数える', take(), 'pause');
+      await sleep(360);
+      lift(btn('再生・一時停止'), false);
+      ok('間をあければ、また流れる', take(), 'play');
+      // 設定の中のボタンも、指を離した知らせで動く。流れているのを止めた指では、動かない
+      btn('設定').click();
+      ok('設定の中のボタンも、指を離した知らせで動く', [lift(btn('特大'), false), prefs.size], [true, 1.36]);
+      const body = $('.panel .body');
+      body.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      body.dispatchEvent(new Event('scroll'));
+      ok('流れている最中に置いた指では、選ばれない', [lift(btn('中'), false), prefs.size], [false, 1.36]);
+      await sleep(220);
+      ok('止まってからなら、選ばれる', [lift(btn('中'), false), prefs.size], [true, 1]);
+      shut();
+    }
+
     // 名札だけで2人に分けた1枚と、やさしい英語
     const R = [{ s: 1, e: 4, t: 'JOHN: Could you elaborate on that?\nMARY: I would rather not.' }];
     const names = (l) => (btn('設定').click(), btn(l).click(), shut());
@@ -684,12 +776,14 @@
     // 設定の「いまの様子」
     ui.setSubs(a, b);
     ui.setWho({ cast, at: {} });
-    how = '(読んでいる所)';
+    how = 'いま AI(Gemini)が作っています。';
     btn('設定').click();
     take();
     btn('高校くらい').click();
-    const said1 = $('.toast').textContent;
-    ok('むずかしさを選ぶと、すぐ知らせる', [said1, prefs.easy], ['やさしい英語を作っています。できた所から変わります', 1]);
+    ok('むずかしさを選ぶ。知らせは、設定に重ねない', [$('.toast').classList.contains('on'), prefs.easy], [false, 1]);
+    shut();
+    ok('設定を閉じたら、作っていることを知らせる', [$('.toast').classList.contains('on'), $('.toast').textContent], [true, 'やさしい英語を作っています。できた所から変わります']);
+    btn('設定').click();
     how = '(終わった)';
     ui.fresh();
     ok('設定を開いたままでも、いまの様子が変わる', ['英語のむずかしさ', 'だれのセリフか'].map((x) => set(x).querySelector('p').textContent.slice(-6)), ['(終わった)', '(終わった)']);

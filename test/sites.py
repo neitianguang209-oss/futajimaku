@@ -563,6 +563,75 @@ __native.start = { prefs: {}, picks: null, has: [] };
     return c
 
 
+# 前の所をのぞくのに失敗しても、「控えが無い」とは決めない
+def netflix_dare_nozoki(b):
+    pre = WHO + """
+const good = __native.who;
+globalThis.__peek = 0;
+__native.who = (b) => {
+  if (!b.peek || b.from) return good(b);
+  __peek++;
+  if (__peek === 1) throw new Error('つながりませんでした');
+  return __peek === 2 ? { later: 60 } : good(b);
+};
+"""
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.wait('FutaView.site && FutaView.site.video() && FutaView.site.video().readyState > 1 ? 1 : 0')
+    c.f('FutaView.site.seek(400)')
+    c.wait('globalThis.__peek ? 1 : 0', 25)
+    time.sleep(2)
+    c.check('失敗したら、間をあける', c.f('__peek') == 1 and 8000 < c.f('FutaView.cur.who.back - performance.now()') < 15000, [c.f('__peek'), c.f('FutaView.cur.who.back - performance.now()')])
+    c.f('FutaView.cur.who.back = 0')
+    c.wait('__peek > 1 ? 1 : 0', 6)
+    time.sleep(1.5)
+    c.check('続けて失敗したら、もっと間をあける', c.f('__peek') == 2 and 20000 < c.f('FutaView.cur.who.back - performance.now()') < 30000, [c.f('__peek'), c.f('FutaView.cur.who.back - performance.now()')])
+    c.f('FutaView.cur.who.back = 0')
+    c.check('つながれば、前の所の名前も届く', c.wait('FutaView.cur.who.got[0] ? 1 : 0', 6) and c.f('__peek') == 3, c.f('__peek'))
+    return c
+
+
+# 待っているあいだに、ほかの所の頼みで一覧が作り直された。前の一覧の番号を、新しい一覧の人に当てはめない
+def netflix_dare_kumikae(b):
+    pre = """
+globalThis.__who = [];
+const num = (b, k) => ({ from: b.from, to: b.upto, n: Array(b.upto - b.from).fill(k), sure: '1'.repeat(b.upto - b.from) });
+__native.who = (b) => {
+  __who.push([b.step, b.from, b.sig].join());
+  const first = __who.filter((x) => /^cast/.test(x)).length === 1;
+  if (b.step === 'cast') return { sig: first ? 'mae' : 'ato', cast: (first ? ['ジョン', 'デイナ', 'サム'] : ['サム', 'ジョン', 'デイナ']).map((name) => ({ name })) };
+  if (b.sig !== 'mae') return num(b, 2);
+  return b.from ? new Promise((ok) => setTimeout(ok, 400, { need: 'cast' })) : new Promise((ok) => (globalThis.__old = () => ok(num(b, 1))));
+};
+"""
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.wait(READY)
+    c.wait("FutaView.cur.who && FutaView.cur.who.sig === 'ato' && FutaView.cur.who.got[1] ? 1 : 0", 20)
+    c.f('__old()')
+    c.wait('FutaView.cur.who.got[0] ? 1 : 0', 8)
+    time.sleep(0.5)
+    x = json.loads(c.f("JSON.stringify([[...new Set(Object.values(FutaView.cur.who.at).map((x) => FutaView.cur.who.cast[x.c - 1].name))], __who])"))
+    c.check('前の一覧の番号は捨てて、新しい一覧で頼み直す', x[0] == ['ジョン'] and 'lines,0,ato' in x[1], x)
+    return c
+
+
+# AI が中身を理由に断った作品
+def netflix_dare_kotowari(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001', "globalThis.__n = 0; __native.who = (b) => (__n++, { later: 10000, no: 1 });")
+    c.wait(READY)
+    c.wait('__n ? 1 : 0', 15)
+    time.sleep(1.5)
+    press(c, '設定')
+    time.sleep(0.3)
+    c.check('「使い切った」ではなく、読めなかったと書く。頼むのは1回だけ', 'AI(Gemini)が読めませんでした' in tip(c) and '使い切り' not in tip(c) and c.f('__n') == 1, [tip(c), c.f('__n')])
+    press(c, '閉じる')
+    c.f(WHO + '; FutaView.cur.who.wait = 0')
+    c.check('時間をおいて読めたら、名前が出る', c.wait('/^（/.test(' + LINE + ') ? 1 : 0', 12), c.f(LINE))
+    press(c, '設定')
+    time.sleep(0.3)
+    c.check('わけも消える', '読めませんでした' not in tip(c), tip(c))
+    return c
+
+
 # 話す人が1人だけの作品・裏側の一覧が消えつづけるとき
 def netflix_dare_hitori(b):
     pre = """

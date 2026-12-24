@@ -283,8 +283,11 @@
   const KO_NOISE = /(?: - |다$|음$|소리$|웃음|재채기|기침|한숨|비명|박수|음악|효과음|며$|말투로$|♪)/;
 
   // 話し方・聞こえ方・場面の説明(ON PHONE・IN UNISON・QUIETLY・DEEP VOICE)。全部大文字の字幕では、名前と同じ形になる
-  const HOW = /^(?:on|over|under|in|to|with|as|no|at|off)\s|\b(?:voice|accent|breath|unison|audio|narration|voiceover|flashback|credits|theme|pause|beat|muffled|distorted|slurred|deadpan|subtitled|translated|high-pitched|heartbeat|horn|tone|breaks|squeals?|mimics|imitates)\b|^(?:[a-z]+(?:ing|ed|ful|less|ous|ic|ent|ant|ive|ish|[ai]b)ly|[a-z]{2,}ally|quietly|softly|loudly|slowly|quickly|calmly|weakly|hoarsely|angrily|happily|sleepily|wearily|sadly|gently|firmly|faintly|warmly|coldly|dryly|flatly|harshly|sternly)$/i;
+  const HOW = /^(?:on|over|under|in|to|with|as|no|at|off)\s|\b(?:voice|accent|breath|unison|audio|narration|voiceover|flashback|credits|theme|pause|beat|muffled|distorted|slurred|deadpan|subtitled|translated|high-pitched|heartbeat|(?<!\b(?:van|von|mr\.?|mrs\.?|ms\.?|miss|dr\.?) )horn|tone|breaks|squeals?|mimics|imitates)\b|^(?:[a-z]{2,}(?:ing|ed|ful|less|ous|ic|ent|ant|ive|ish|[ai]b)ly|[a-z]+[io]nally|[a-z]{2,}(?:ic|[cgmrtu])ally|really|quietly|softly|loudly|slowly|quickly|calmly|weakly|hoarsely|angrily|happily|sleepily|wearily|sadly|gently|firmly|faintly|warmly|coldly|dryly|flatly|harshly|sternly)$/i;
 
+  // うしろに付く「on phone」「over radio」など。全部大文字の字幕では、これも大文字
+  const FAR = /,? (?:on|over|through|via|in|from) .+$/;
+  const near = (x) => x.replace(/[a-z]/.test(x) ? FAR : new RegExp(FAR.source, 'i'), '');
   const AGE = /^(?:(?:young|old|older|little|teen|adult|real|fake) )+(?=[A-Z])/i; // young Sam
 
   // かっこの中身は何か。'name'=名前、'role'=名前の無い人、''=音の説明など
@@ -301,7 +304,7 @@
     x = x.replace(AGE, '');
     if (/^[A-Z]\S*ing$/i.test(x)) return /^[A-Z]/.test(x) && !DOING.test(x) ? 'name' : '';
     if (NOISE.test(x) || HOW.test(x) || !/^[A-Z]/.test(x)) return '';
-    const n = x.replace(/,? (?:on|over|through|via|in|from) .+$/, '');
+    const n = near(x);
     return /^[A-Z]\S*(?:(?: |, | and | & )(?:[A-Z]\S*|\d+|de|van|von|da|the|and)){0,4}$/.test(n) ? 'name' : '';
   }
   // 名札を、画面に出す呼び名に直す(電話ごし、などは落とす)
@@ -312,7 +315,7 @@
       const far = /\b(?:tv|television)\b/i.test(m[4] || '') ? 'テレビの' : /\bradio\b/i.test(m[4] || '') ? '無線の' : /\bphone\b/i.test(m[4] || '') ? '電話の' : '';
       return far + m[1].toLowerCase().split(' ').filter(Boolean).map((a) => SIDE[a]).join('') + ROLE[m[2].toLowerCase()] + (m[3] || '');
     }
-    x = x.replace(AGE, '').replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '').replace(/,? (?:on|over|through|via|in|from) .+$/, '').split('/')[0];
+    x = near(x.replace(AGE, '').replace(/^(?:電話|無線|テレビ|ラジオ|録音|スピーカー|インターホン)[:：]/, '')).split('/')[0];
     return /[a-z]/.test(x) ? x : x.toLowerCase().replace(/(^|[ .'’-])([a-z])/g, (y, a, b) => a + b.toUpperCase());
   }
 
@@ -349,7 +352,11 @@
         tags.push({ tag, role: kind === 'role' });
         return (/^[>＞]/.test(m[1]) ? '' : m[1]) + '\ue000' + (tags.length - 1) + '\ue001' + rest;
       });
-      if (late && !ls.some((l) => DASH.test(l))) ls = ls.map((l, i) => (!i || l[0] === '\ue000' ? '- ' + l : l));
+      // 名札で始まる行は、話し手の変わり目。線が無ければ足す(線がはじめの行にだけ付いている字幕もある)
+      if (late) {
+        const bar = ls.some((l) => DASH.test(l));
+        ls = ls.map((l, i) => (l[0] === '\ue000' || (!i && !bar) ? '- ' + l : l));
+      }
     }
     const t = ls.join('\n');
     const out = [];

@@ -815,11 +815,17 @@ h2 .pill { margin-left: auto; }
     } catch (e) {
       return;
     }
-    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。古いアプリで選んであった分は、ここで1回だけ渡す
+    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。
+    // 古いアプリで選んであった分(この画面の控えと、字幕の画面の設定 light)は、ここで1回だけ渡す
     if (info.look) {
       delete document.documentElement.dataset.old;
-      const own = store.get('light', '');
+      const old = info.prefs && info.prefs.light;
+      const own = store.get('light', '') || (old === 'light' || old === 'dark' ? old : '');
       store.set('light', '');
+      if (old) {
+        info.prefs = { ...info.prefs, light: 'auto' };
+        if (old !== 'auto') native('prefs', { value: info.prefs }).catch(() => {});
+      }
       if (own && info.look === 'auto') pickLight(own);
       else window.futaLight(light());
     }

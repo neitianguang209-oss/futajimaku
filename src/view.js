@@ -453,7 +453,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const a = c.a;
     if (!c.who || c.who.of !== a) {
       const ts = C.turns(a.cues, a.lang);
-      c.who = { of: a, ts, born: now(), id: '', rows: [], cuts: [], seen: '', cast: null, sig: '', at: {}, got: [], none: [], busy: new Set(), wait: 0, until: 0, fail: 0, lost: 0, off: ts.length < 40 ? 'few' : '', why: '' };
+      c.who = { of: a, ts, born: now(), id: '', rows: [], cuts: [], seen: '', cast: null, sig: '', at: {}, got: [], none: [], busy: new Set(), wait: 0, back: 0, slip: 0, until: 0, fail: 0, lost: 0, no: false, off: ts.length < 40 ? 'few' : '', why: '' };
     }
     const G = c.who;
     if (G.off || G.id) return;
@@ -520,19 +520,22 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const i = G.cuts.findIndex((x) => x > n) - 1;
     for (let j = i; j < G.cuts.length - 1 && (j === i || G.ts[G.cuts[j]].s < t + 300); j++) if (!G.got[j]) askWho(c, G, j);
     // 途中から見たときも、前の所に出た人が「登場人物」に載るように。前に作った控えがあるときだけもらう(AI は使わない)
-    for (let j = i - 1; j >= 0 && !G.busy.size; j--) if (!G.got[j] && !G.none[j]) pastWho(c, G, j);
+    for (let j = i - 1; j >= 0 && !G.busy.size && now() >= G.back; j--) if (!G.got[j] && !G.none[j]) pastWho(c, G, j);
   }
   async function pastWho(c, G, i) {
+    const sig = G.sig;
     G.busy.add(i);
     try {
-      const r = await native('cloud', { action: 'yaku', to: 'who', step: 'lines', peek: 1, wait: 20, id: G.id, sig: G.sig, from: G.cuts[i], upto: G.cuts[i + 1] });
-      if (c !== cur || c.who !== G || c.a !== G.of) return;
+      const r = await native('cloud', { action: 'yaku', to: 'who', step: 'lines', peek: 1, wait: 20, id: G.id, sig, from: G.cuts[i], upto: G.cuts[i + 1] });
+      if (c !== cur || c.who !== G || c.a !== G.of || G.sig !== sig || !G.cast) return;
       if (r && Array.isArray(r.n) && r.n.length) {
         takeWho(G, i, r);
         paintWho(c);
-      } else G.none[i] = true;
+        G.slip = 0;
+      } else if (r && r.none) G.none[i] = true;
+      else throw new Error((r && r.error) || '答えが空でした');
     } catch (e) {
-      G.none[i] = true;
+      G.back = now() + 15000 * Math.min(20, ++G.slip); // 「控えが無い」のではなく、聞けなかっただけ。間をあけて聞き直す
     } finally {
       G.busy.delete(i);
     }
@@ -549,6 +552,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (G.busy.has(i) || G.busy.size > 1) return;
     G.busy.add(i);
     const [from, upto] = i < 0 ? [0, G.ts.length] : [G.cuts[i], G.cuts[i + 1]];
+    const sig = G.sig;
     try {
       const rows = (a, z) => G.rows.slice(Math.max(0, a), z).join('\n');
       const q = { action: 'yaku', to: 'who', wait: 90, id: G.id, lang: base(G.of.lang), title: S.title().title || '', part: S.title().part || '' };
@@ -560,16 +564,18 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
           const p = m && (typeof m.c === 'string' ? m.c : (G.cast[m.c - 1] || {}).name);
           return (p ? '（' + p + (m.q ? '？' : '') + '）' : '') + one(x.t);
         });
-        Object.assign(q, { step: 'lines', sig: G.sig, from, upto, text: rows(from, upto), before: past.join('\n'), after: rows(upto, upto + 8) });
+        Object.assign(q, { step: 'lines', sig, from, upto, text: rows(from, upto), before: past.join('\n'), after: rows(upto, upto + 8) });
       }
       let r = null;
       for (let n = 0; n < 8; n++) {
         r = await native('cloud', q);
         if (c !== cur || c.who !== G || c.a !== G.of) return;
+        if (i >= 0 && (G.sig !== sig || !G.cast)) return; // 待つあいだに一覧が作り直された。前の一覧の番号は、別の人を指す
         if (!r || !r.wait) break; // まだ考えているときは、すぐ聞き直す
         await K.sleep(1000);
       }
       if (r && r.later) {
+        G.no = !!r.no; // AI が断った・読めなかった作品
         G.until = Date.now() + r.later * 1000;
         G.wait = now() + Math.min(r.later + 5, 1800) * 1000;
         return;
@@ -592,6 +598,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       } else takeWho(G, i, r);
       G.fail = 0;
       G.until = 0;
+      G.no = false;
       G.why = '';
       paintWho(c);
     } catch (e) {
@@ -620,6 +627,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (G.off === 'few') return 'セリフの少ない作品では、AI は使いません。';
     if (G.off === 'solo') return '話す人が1人の作品なので、名前は出しません。';
     if (G.off) return 'いまは AI が名前を当てられません。作品を開き直すと、もう一度ためします。';
+    if (G.no) return 'この作品の台本は、AI(Gemini)が読めませんでした。時間をおいて、もう一度ためします。';
     if (G.until > Date.now() + 1200000) {
       const at = new Date(G.until);
       return 'AI(Gemini)の今日の分を使い切りました。' + (at.getDate() !== new Date().getDate() ? 'あしたの' : '') + at.getHours() + '時すぎから出ます。';

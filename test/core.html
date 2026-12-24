@@ -130,10 +130,13 @@ NOTE これは読まない
   kinds('name', ['Kimmy', 'Maria', 'Obama', 'Henry', 'JOHN', 'Mr. Smith', 'Sterling', 'Greg on phone', 'Tom and Mary', 'young Sam', 'みのり', 'アルマン', '田中', '電話:大介', 'ジョージとマイケル', '花音', 'かおる', 'ゆうた', '재선', '영희/속마음', '영희, 철수']);
   kinds('role', ['man 1', 'male voice', 'narrator', 'woman on TV', 'police officer', 'both', 'all', '男性 1', '女性の声', '店員', '一同', '２人', '남자1', '여자 2']);
   kinds('', ['Joe laughing hysterically', 'in Spanish', 'speaking Spanish', '"Forever Your Girl" playing', 'coughs, sniffs', 'bomb explodes', 'door slams', 'Laughing', 'MUSIC PLAYING', 'LAUGHTER', 'Music', 'Applause', '雷鳴', 'マイクの泣き声', 'ＢＧＭ：アップテンポな曲', 'スペイン語の発言', '足音', '笑い声', '小声で', '泣きながら', '車が走る', '한경의 웃음', '개가 짖는다', '달칵 - 문', '펑!소리']);
-  eq('呼び名', ['JOHN', 'DR. SMITH', "O'BRIEN", 'Kimmy', 'man 1', 'young woman on phone', 'reporter on TV', '電話:大介', 'Greg on phone', '영희/속마음'].map(C.tagName), ['John', 'Dr. Smith', "O'Brien", 'Kimmy', '男1', '電話の若い女', 'テレビの記者', '大介', 'Greg', '영희']);
+  eq('呼び名', ['JOHN', 'DR. SMITH', "O'BRIEN", 'Kimmy', 'man 1', 'young woman on phone', 'reporter on TV', '電話:大介', 'Greg on phone', '영희/속마음', 'GREG ON PHONE', 'JOHN OVER RADIO', 'Simon'].map(C.tagName), ['John', 'Dr. Smith', "O'Brien", 'Kimmy', '男1', '電話の若い女', 'テレビの記者', '大介', 'Greg', '영희', 'Greg', 'John', 'Simon']);
   const who = (t, lang, keep, named = true) => C.says(t, lang, keep, named).map((x) => (x.k < 0 ? '×' : x.k) + (x.tag ? `<${x.tag}>` : '') + x.t);
   eq('1人', who('Are you\ncoming?', 'en'), ['0Are you coming?']);
   eq('2人(1人めだけ名札)', who('-[Kimmy] Are you coming?\n-In a minute.', 'en'), ['0<Kimmy>Are you coming?', '1In a minute.']);
+  eq('線がはじめの行にだけある', [who('- Hi.\n[John] Hello.', 'en'), who('- [Dana] Hi.\n[John] Hello.', 'en'), who('－（みのり）やあ\n（健太）どうも', 'ja')], [['0Hi.', '1<John>Hello.'], ['0<Dana>Hi.', '1<John>Hello.'], ['0<みのり>やあ', '1<健太>どうも']]);
+  eq('線があとの行にだけある', [who('[Dana] Hi.\n- Hello.', 'en'), who('[Dana] Hi.\n- [John] Hello.', 'en')], [['0<Dana>Hi.', '1Hello.'], ['0<Dana>Hi.', '1<John>Hello.']]);
+  eq('名札の次の行は、同じ人の続き', who('- [Dana] I told you,\nit was over.\n- When?', 'en'), ['0<Dana>I told you, it was over.', '1When?']);
   eq('2人とも名札(線なし)', who('JOHN: Hi, how\nare you?\nMARY: Good.', 'en'), ['0<JOHN>Hi, how are you?', '1<MARY>Good.']);
   eq('名札だけの行の次にセリフ', who('[John]\nHello there.', 'en'), ['0<John>Hello there.']);
   eq('名札と様子', who('JOHN: (laughing) Stop it!', 'en'), ['0<JOHN>Stop it!']);
@@ -240,9 +243,9 @@ NOTE これは読まない
   // --- 名札 ---
   // 全部大文字の字幕では、話し方や音の説明も、名前と同じ形になる
   const tagged = (x) => (C.says(`[${x}] Hello.`, 'en', false, true)[0] || {}).tag || '';
-  const how = 'QUIETLY|ON PHONE|OVER RADIO|IN UNISON|DEEP VOICE|BRITISH ACCENT|TO HIMSELF|UNDER HIS BREATH|MUFFLED|DISTORTED|NERVOUSLY|SARCASTICALLY|WHISPERING|GLASS BREAKS|TIRES SQUEAL|CAR HORN|BEAT|LONG PAUSE|IN SPANISH|WITH FRENCH ACCENT|NARRATION|VOICE BREAKS|MIMICS HIM|FLASHBACK|NO AUDIO|AS JOHN'.split('|');
+  const how = 'QUIETLY|ON PHONE|OVER RADIO|IN UNISON|DEEP VOICE|BRITISH ACCENT|TO HIMSELF|UNDER HIS BREATH|MUFFLED|DISTORTED|NERVOUSLY|SARCASTICALLY|WHISPERING|GLASS BREAKS|TIRES SQUEAL|CAR HORN|BEAT|LONG PAUSE|IN SPANISH|WITH FRENCH ACCENT|NARRATION|VOICE BREAKS|MIMICS HIM|FLASHBACK|NO AUDIO|AS JOHN|Quietly|Casually|Really|FINALLY|EMOTIONALLY|DRAMATICALLY|PASSIVELY|Jokingly|HORN|DISTANT HORN'.split('|');
   eq('話し方・場面の説明は、名前にしない', how.filter(tagged), []);
-  const men = 'JOHN|Dana|MARY|EMILY|KELLY|SALLY|BEVERLY|HOLLY|KIMBERLY|DR. HOUSE|MR. DARCY|O\'BRIEN|JEAN-LUC|OLIVER|INGRID|ANDY|WITHERS|ASHLEY|MAN 1|YOUNG WOMAN|Old Man|SERGEANT COLON|ONDREJ|NORA|TOBY|IAN'.split('|');
+  const men = 'JOHN|Dana|MARY|EMILY|KELLY|SALLY|BEVERLY|HOLLY|KIMBERLY|DR. HOUSE|MR. DARCY|O\'BRIEN|JEAN-LUC|OLIVER|INGRID|ANDY|WITHERS|ASHLEY|MAN 1|YOUNG WOMAN|Old Man|SERGEANT COLON|ONDREJ|NORA|TOBY|IAN|McNally|MCNALLY|Connally|Van Horn|VAN HORN|Mr. Horn|Lively|Bentley|Beverly|GREG ON PHONE|Oliver Finch'.split('|');
   eq('人の名前は、落とさない', men.filter((x) => !tagged(x)), []);
 
   // --- 単語 ---

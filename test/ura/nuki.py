@@ -2,7 +2,7 @@
 消し残しがあると、動かすとき(new Function)に文法の間違いとして止まるので、気づける。"""
 import re
 
-ONE = r'(?:string|number|boolean|any|unknown|void|T|Person|Ask|Mark|Line|Request|Response|AbortSignal)'
+ONE = r'(?:Read<T>|string|number|boolean|any|unknown|void|T|Person|Ask|Mark|Line|Request|Response|AbortSignal)'
 BOX = r'(?:Promise|Record|Map)<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>'
 OBJ = r'\{\s*\w+\??:\s*(?:%s|%s)(?:\[\])*(?:\s*[;,]\s*\w+\??:\s*(?:%s|%s)(?:\[\])*)*;?\s*\}' % (ONE, BOX, ONE, BOX)
 ATOM = r'(?:%s|%s|%s|\((?:%s|\s\|\s)+\))(?:\[\])*' % (BOX, OBJ, ONE, ONE)
@@ -13,7 +13,7 @@ FUNC = r'\((?:[^()]*)\) => %s' % ANY
 def strip(src):
     s = src.replace('\r\n', '\n')
     s = re.sub(r'^import .*supabase-js.*$', '', s, flags=re.M)
-    s = re.sub(r'^type \w+ = .*;$', '', s, flags=re.M)
+    s = re.sub(r'^type \w+(?:<\w+>)? = .*;(?: //.*)?$', '', s, flags=re.M)
 
     def ctor(m):  # 引数がそのまま欄になる書き方
         names = re.findall(r'public (\w+)', m[1])
