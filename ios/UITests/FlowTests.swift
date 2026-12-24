@@ -609,7 +609,9 @@ final class FlowTests: XCTestCase {
         guard see("自動で開いて字幕が2つ出る", 60, { $0.ready }) else { return }
         guard see("セリフの左に、名前が付く", 40, { $0.s("A").hasPrefix("（") && !$0.names.isEmpty }) else { return }
         shot("na-1")
-        // 名前を押す
+        // 名前を押す(帯がしまわれると字幕が下がるので、しまわれてから場所を読む)
+        see("帯がひとりでにしまわれ、名前が出ている", 20) { !$0.b("bars") && !$0.names.isEmpty }
+        pause(0.6)
         fresh()
         guard let n = now.names.first, n.count == 3 else { return XCTFail("名前が無い") }
         point((n[1] as? NSNumber)?.doubleValue ?? 0, (n[2] as? NSNumber)?.doubleValue ?? 0).tap()
