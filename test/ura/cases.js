@@ -571,9 +571,10 @@ window.C = (() => {
       eq('もとの形・ひとこと・つくりが無いとき', [c.parts, c.gram], [[{ t: 'gave it up', base: 'gave it up', mean: 'gave it upの意味', note: '' }], '']);
       eq('はじめの表現を捨てたら、その例文も出さない', (await one(full({ parts: [part('give up'), part('get away with')] }))).body.ex, null);
       for (const [n, ex] of [['無い', null], ['訳が無い', { en: 'I gave up.' }], ['同じ文', { en: LINE.toUpperCase(), ja: 'あ' }], ['日本語のまま', { en: '私はやめた', ja: '私はやめた' }], ['文字だけ', 'I gave up.']]) eq('例文が' + n + 'ときは null', (await one(full({ ex }))).body.ex, null);
+      eq('挙げた表現と関係のない例文は出さない', (await one(full({ ex: { en: 'I had to turn down the offer.', ja: '断った。' } }))).body.ex, null);
       eq('表現が1つも無い文', (await one({ ja: 'ダナはどこ?', parts: [], gram: '', ex: null })).body, { ja: 'ダナはどこ?', parts: [], gram: '', ex: null });
       for (const parts of ['gave it up', { t: 'gave it up' }, null, [null, 3, 'x', [], { t: {}, mean: 1 }]]) eq('くずれた parts: ' + JSON.stringify(parts), [(await one(full({ parts }))).status, ts(await L.gate(q()))], [200, []]);
-      const long = (await one({ ja: 'あ'.repeat(999), parts: [part('gave it up', { base: 'b'.repeat(999), mean: 'い'.repeat(999), note: 'う'.repeat(999) })], gram: 'え'.repeat(999), ex: { en: 'x'.repeat(999), ja: 'お'.repeat(999) } })).body;
+      const long = (await one({ ja: 'あ'.repeat(999), parts: [part('gave it up', { base: 'b'.repeat(999), mean: 'い'.repeat(999), note: 'う'.repeat(999) })], gram: 'え'.repeat(999), ex: { en: 'gave ' + 'x'.repeat(999), ja: 'お'.repeat(999) } })).body;
       eq('長すぎる答えは切る', [long.ja, long.parts[0].base, long.parts[0].mean, long.parts[0].note, long.gram, long.ex.en, long.ex.ja].map((x) => x.length), [300, 60, 40, 80, 100, 160, 120]);
 
       for (const [n, t] of [['JSON でない', 'すみません、分かりません。'], ['途中で切れた', JSON.stringify(full()).slice(0, 120)], ['訳が無い', JSON.stringify(full({ ja: '' }))]]) {

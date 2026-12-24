@@ -965,6 +965,8 @@ const BUN = [
   '答えは JSON 1つだけ: {"ja":"","parts":[{"t":"","base":"","mean":"","note":""}],"gram":"","ex":{"en":"","ja":""}}',
 ].join('\n');
 
+// どの文にも出てくる語(例文が、挙げた表現を使っているかを見分けるときに数えない)
+const SMALL = new Set('the an to of in on at it is be am are was were do does did have has had you your he she we they me my him his her us our them their this that and or but if not so for with one'.split(' '));
 // deno-lint-ignore no-explicit-any
 async function bun(b: any) {
   const line = cut(b.line, 600);
@@ -977,9 +979,13 @@ async function bun(b: any) {
       const o = readObj(s);
       const main = cut(o?.ja, 300);
       if (!main) return null;
-      // 例文は、はじめの表現のための物。それを捨てたときは、例文も出さない
-      const ex = spot(line, cut(o.parts?.[0]?.t, 160)) ? { en: cut(o.ex?.en, 160), ja: cut(o.ex?.ja, 120) } : null;
-      return { ja: main, parts: real(o.parts, line, 4), gram: cut(o.gram, 100), ex: ex?.en && ex.ja && !JA.test(ex.en) && plain(ex.en) !== plain(line) ? ex : null };
+      // 例文は、挙げた表現のどれかを使った物だけ(ほかの言葉の例文が来ることがある)
+      const parts = real(o.parts, line, 4);
+      const words = (s: string) => s.toLowerCase().match(/[\p{L}]{2,}/gu) || [];
+      const mine = new Set(words(parts.map((x) => x.t + ' ' + x.base).join(' ')).filter((w) => !SMALL.has(w)));
+      const ex = { en: cut(o.ex?.en, 160), ja: cut(o.ex?.ja, 120) };
+      const good = ex.en && ex.ja && !JA.test(ex.en) && plain(ex.en) !== plain(line) && words(ex.en).some((w) => mine.has(w));
+      return { ja: main, parts, gram: cut(o.gram, 100), ex: good ? ex : null };
     },
     4000, // 答えが長めなので、言葉の意味(explain)より少し待ってから、もう1つに頼む
     16_000, // アプリは20秒で待つのをやめる
