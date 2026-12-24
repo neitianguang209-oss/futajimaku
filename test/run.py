@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'test'))
 from edge import Browser  # noqa: E402
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
 BASE = os.environ.get('FUTA_BASE', 'http://localhost:5519/')
 
 
@@ -38,7 +38,10 @@ def main():
             t = b.tab()
             t.size(874, 402)
             t.go(url(f'test/{n}.html'))
-            r = t.until('window.__r ? JSON.stringify(window.__r) : ""', 90, gap=0.15)
+            for _ in range(30):
+                r = t.until('window.__r ? JSON.stringify(window.__r) : ""', 3, gap=0.15)
+                if r or any('SyntaxError' in x for x in t.logs):  # 書きまちがいのときは、待たずにやめる
+                    break
             if not r:
                 print('×', n, '結果が出ない(90秒)')
                 bad = 1

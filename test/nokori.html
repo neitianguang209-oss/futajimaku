@@ -75,7 +75,7 @@ const stop = async (name, flat) => {
     await wait(950);
     T.t = k * 3 + 2.4;
     await wait(500);
-    ui.again();
+    ui.again(true);
     if (gap) await wait(gap);
     ui.tick();
     await wait(90);
@@ -90,7 +90,7 @@ const stop = async (name, flat) => {
     await wait(300);
     ui.again();
     await wait(950);
-    ui.again();
+    ui.again(true);
     T.t = k * 3 + 2.4;
     await wait(700);
     T.t = k * 3 + 3.3;

@@ -341,9 +341,11 @@
           },
         };
       },
-      // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)
+      // もとの言葉は書いていないので、入っている声から考える(韓国語と日本語だけなら韓国作品)。
+      // 英語の吹替が付いた日本のアニメを、洋画の吹替と取りちがえないように、作品のページにある分類も見る
       orig() {
         const xs = audioNow();
+        if (xs.some((a) => lang0(a.lang) === 'ja') && qa('[data-testid*="genre" i]').some((e) => /アニメ/.test(e.textContent))) return 'ja';
         const has = (l) => xs.find((a) => lang0(a.lang) === l);
         const on = xs.find((a) => a.on);
         if (on && lang0(on.lang) !== 'ja') return on.lang;

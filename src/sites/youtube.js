@@ -143,12 +143,12 @@
         forced = false;
       },
       step: () => refresh(false),
-      // 自動で開いてよいか。もとの言葉が日本語の動画と、生放送・字幕の無い動画は、ふつうに見てもらう
+      // 自動で開いてよいか。生放送・字幕の無い動画と、もとの言葉が日本語で英語の字幕も付いていない動画は、ふつうに見てもらう
       auto() {
         refresh(!info);
         if (!info) return null;
         if (info.live || !info.tracks.length) return false;
-        return base(orig()) !== 'ja';
+        return base(orig()) !== 'ja' || info.tracks.some((t) => base(t.lang) === 'en' && t.kind !== 'asr');
       },
       orig,
       tracks() {

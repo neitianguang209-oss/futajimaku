@@ -10,7 +10,7 @@ sys.path[:0] = [os.path.join(ROOT, 'test'), os.path.join(ROOT, 'test', 'ura')]
 from edge import Browser  # noqa: E402
 from nuki import strip  # noqa: E402
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
 rd = lambda *p: io.open(os.path.join(ROOT, *p), encoding='utf-8').read()
 GO = """window.__done = null; (async () => {
   let ok = 0; const bad = [];

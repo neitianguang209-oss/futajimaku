@@ -305,6 +305,11 @@ final class FlowTests: XCTestCase {
         hold()
         press("字幕の一覧")
         see("一覧が開く") { $0.s("panel") == "字幕の一覧" }
+        see("動画は一覧のとなりに、かくれずに全部見える") { v in
+            guard let b = v.p["vr"] as? [Double], let p = v.p["pr"] as? [Double], b.count == 4, p.count == 2 else { return false }
+            return b[0] >= -2 && b[1] >= -2 && b[2] - b[0] > v.n("iw") * 0.4 && (p[0] > 10 ? b[2] <= p[0] + 2 : b[3] <= p[1] + 2)
+        }
+        log("向き \(now.n("ori"))・安全な余白 \(now.o["insets"] ?? "")")
         pause(0.8)
         shot("nf-list")
         // 見出しの下に隠れている行もあるので、画面のまん中にいちばん近い行を選ぶ
@@ -315,6 +320,7 @@ final class FlowTests: XCTestCase {
         }
         press("閉じる")
         see("一覧が閉じる") { $0.s("panel").isEmpty }
+        see("閉じると、動画は画面いっぱいに戻る") { (($0.p["vr"] as? [Double]) ?? [0, 0, 0, 0])[2] >= $0.n("iw") - 2 }
         see("ページは拡大も移動もしていない") { v in
             let f = v.o["web"] as? [Double] ?? []
             return f.count == 4 && abs(v.n("zoom") * v.n("iw") / max(f[2], 1) - 1) < 0.02
@@ -345,8 +351,8 @@ final class FlowTests: XCTestCase {
         see("もう一度: 文の頭から", 6) { $0.did("loop", "1回", m) }
         pause(0.8)
         m = now.mark
-        press("もう一度")
-        see("続けて押すと、ゆっくり", 6) { $0.did("loop", "ゆっくり", m) && $0.did("rate", "0.7", m) }
+        press("ゆっくり")
+        see("ゆっくり: その文だけ、ゆっくり", 6) { $0.did("loop", "ゆっくり", m) && $0.did("rate", "0.7", m) }
         shot(name + "-slow")
         see("その文が終わると、もとの速さに戻る", 25) { $0.s("loop").isEmpty && $0.n("rate") == 1 }
         // 長く押すと、くり返す
@@ -388,11 +394,11 @@ final class FlowTests: XCTestCase {
         empty().tap()
         see("空いた所を1回押すと、帯が出る", 6) { $0.did("bars", "true", m) }
         see("しばらくすると、帯が消える", 18) { !$0.b("bars") }
-        // 2回つづけて押すと、前の文・次の文
+        // 2回つづけて押すと、10秒とぶ
         if FlowTests.twice {
             m = now.mark
             point(now.n("iw") * 0.8, now.n("ih") * 0.3).doubleTap()
-            see("右を2回押すと、次の文へ", 6) { $0.did("toast", "次の文", m) }
+            see("右を2回押すと、10秒進む", 6) { $0.did("hop", "＋10秒", m) }
         } else { log("△ 2回押しは、iOS 27 の台で確かめる") }
         // 位置の棒
         hold()

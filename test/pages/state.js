@@ -24,7 +24,7 @@ if (!window.__ev) {
     const l = u.now.loop;
     const v = window.FutaView.site.video();
     const tip = u.host.shadowRoot.querySelector('.toast.on');
-    const now = { loop: l ? (l.ever ? 'くり返し' : l.slow ? 'ゆっくり' : '1回') : '', toast: tip ? tip.textContent : '', paused: !!(v && v.paused), rate: v ? v.playbackRate : 0, bars: !!sr.querySelector('.wrap.bars') };
+    const now = { loop: l ? (l.ever ? 'くり返し' : l.slow ? 'ゆっくり' : '1回') : '', toast: tip ? tip.textContent : '', hop: ((u.host.shadowRoot.querySelector('.hop.on') || {}).textContent || ''), paused: !!(v && v.paused), rate: v ? v.playbackRate : 0, bars: !!sr.querySelector('.wrap.bars') };
     for (const k in now) if (now[k] !== last[k]) ev.push([++n, k, String(now[k])]);
     last = now;
     if (ev.length > 40) ev.splice(0, ev.length - 40);
@@ -72,6 +72,10 @@ if (V) {
       loop: u.now.loop ? (u.now.loop.ever ? 'くり返し' : u.now.loop.slow ? 'ゆっくり' : '1回') : '',
       card: line('.card.on'),
       panel: line('.panel.on .ph span'),
+      // 動画の箱 [左, 上, 右, 下] と、開いている板の [左, 上]。一覧が動画をかくしていないか見る
+      vr: v ? ((b) => [b.left, b.top, b.right, b.bottom].map(Math.round))(v.getBoundingClientRect()) : [],
+      pr: ((b) => (b ? [Math.round(b.left), Math.round(b.top)] : []))((r.querySelector('.panel.on') || { getBoundingClientRect() {} }).getBoundingClientRect()),
+      ori: window.orientation,
       down: Math.round((r.querySelector('.panel.on .body') || {}).scrollTop || 0), // 設定を下へ送った量
       note: line('.note'),
       toast: line('.toast.on'),

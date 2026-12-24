@@ -33,7 +33,8 @@
     explain: async (x) => (await slow, { word: 'bring up', mean: '切り出す', note: 'メモ', _: (log.push('explain ' + x.word + '｜' + x.line + '｜' + x.ja)) }),
     save: async (x) => (saved.push(x), await slow, { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
     native: (n) => n === 'buzz' || log.push('native ' + n), has: () => false, leave: () => log.push('leave'),
-    pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), rest: (v) => log.push('rest ' + v),
+    pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), room: (r) => (T.room = r), idiom: () => log.push('idiom'),
+    sentence: async (x) => (log.push('sentence ' + x.line + '｜' + x.ja), await slow, { ja: '切り出し方が分からなかった', parts: [{ t: 'bring it up', base: 'bring up', mean: '切り出す', note: '話を' }], gram: 'つくりの説明', ex: { en: 'Bring it up now.', ja: '今、切り出して' } }), rest: (v) => log.push('rest ' + v),
     whoNow: () => how, easy: () => log.push('easy'), easyNow: () => how,
   };
   const ui = FutaUI(ad, env);
@@ -72,23 +73,36 @@
     go(10);
     btn('もう一度').click();
     ok('もう一度=文の頭(2枚にまたがる文は1枚目から)', take(), 'seek 5.88,play');
-    ok('まだゆっくりではない', $('.again').classList.contains('lit'), false);
-    await sleep(950);
+    await sleep(1250);
     go(7);
     btn('もう一度').click();
-    ok('聞いている途中でもう1回=ゆっくり', take(), 'rate 0.7,seek 5.88,play');
-    ok('ボタンの字', $('.again').lastChild.textContent, 'ゆっくり');
+    ok('聞いている途中でまた押すと、また同じ文の頭から', take(), 'seek 5.88,play');
+    btn('もう一度').click();
+    ok('続けて2回=1つ前の文', take(), 'seek 3.28,play');
+    btn('もう一度').click();
+    ok('3回=もう1つ前の文', take(), 'seek 0.88,play');
+    await sleep(1250);
+    go(3.3);
+    go(13);
+    take();
+    btn('ゆっくり').click();
+    ok('ゆっくり=その文を頭から、ゆっくり', [take(), $('.slow').classList.contains('lit'), $('.again').classList.contains('lit')], ['rate 0.7,seek 11.88,play', true, false]);
     await sleep(520);
-    go(11.2);
-    ok('文が終わると、もとの速さへ', [take(), $('.again').lastChild.textContent, T.rate], ['rate 1', 'もう一度', 1]);
+    go(14.2);
+    ok('ゆっくりは、その文だけ', [take(), $('.slow').classList.contains('lit'), T.rate], ['rate 1', false, 1]);
+    await sleep(700);
     go(12.5);
+    btn('ゆっくり').click();
+    btn('ゆっくり').click();
+    ok('ゆっくりも、続けて2回=1つ前の文', take(), 'rate 0.7,seek 11.88,play,rate 0.7,seek 5.88,play');
     btn('もう一度').click();
-    take();
-    btn('もう一度').click();
-    ok('素早く2回=1つ前の文', take(), 'seek 5.88,play');
-    await sleep(520);
+    ok('ゆっくりのあとの「もう一度」=同じ文を、ふつうの速さで', take(), 'rate 1,seek 5.88,play');
+    await sleep(1250);
     go(11.2);
     take();
+    go(13);
+    btn('次へ').click();
+    ok('次へ=次の文', take(), 'seek 19.90');
 
     // 長押し
     go(12.5);
@@ -135,8 +149,16 @@
     go(13);
     tap(W * 0.9);
     tap(W * 0.9);
-    ok('右を2回=次の文', take(), 'seek 19.90');
-    await sleep(340);
+    ok('右を2回=10秒進む', [take(), $('.hop.r.on').textContent], ['seek 23.00', '＋10秒']);
+    tap(W * 0.9);
+    ok('そのまま続けて押すと、もう10秒', [take(), $('.hop.r.on').textContent], ['seek 33.00', '＋20秒']);
+    await sleep(750);
+    go(13);
+    tap(W * 0.1);
+    tap(W * 0.1);
+    ok('左を2回=10秒戻る', [take(), $('.hop.l.on').textContent, $('.hop.r.on')], ['seek 3.00', '−10秒', null]);
+    await sleep(750);
+    go(13);
     tap(W * 0.5);
     tap(W * 0.5);
     ok('まんなかを2回=止める', take(), 'pause');
@@ -237,10 +259,12 @@
     take();
     btn('もう一度').click();
     ok('カードを開いたまま、くり返しをやめる → 続きから流れる', [$('.card').classList.contains('on'), $('.again').lastChild.textContent, take()], [false, 'もう一度', 'play']);
-    // 一覧を開いたまま単語を押す → 一覧をしまって、意味を出す
+    // 一覧を開いたまま単語を押す → 一覧はそのまま、場面の中に意味を出す
     btn('字幕の一覧').click();
     lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
-    ok('一覧と、意味のカードが重ならない', [$('.panel').classList.contains('on'), $('.card').classList.contains('on')], [false, true]);
+    ok('一覧と、意味のカードが重ならない', [$('.panel').classList.contains('on'), $('.card').classList.contains('on'), $('.card').getBoundingClientRect().right <= $('.panel').getBoundingClientRect().left], [true, true, true]);
+    shut();
+    ok('カードを閉じても、一覧は出たまま', [$('.panel').classList.contains('on'), $('.card').classList.contains('on')], [true, false]);
     shut();
     // 長めに押すと、touchend を止めても、click があとから届く(iOS 27)。もう動かした分の残りなので、捨てる
     const late = (e) => {
@@ -383,11 +407,31 @@
     ok('自分で動かしたら、追いかけない', [moved, rows.findIndex((r) => r.classList.contains('now'))], [1, 4]);
     T.extra = [{ label: 'イントロを飛ばす', run: () => log.push('intro') }];
     for (let i = 0; i < 8; i++) ui.tick();
-    ok('一覧を開いている間は、飛ばすボタンを隠す', seen($('.extra')), false);
-    tap(10, 10);
-    ok('外をさわると閉じる', [$('.panel').classList.contains('on'), seen($('.extra'))], [false, true]);
+    const inScene = (e) => e.getBoundingClientRect().right <= $('.panel').getBoundingClientRect().left + 1;
+    ok('一覧を開いている間も、飛ばすボタンが押せる所にある', [seen($('.extra')), inScene($('.extra button'))], [true, true]);
     btn('イントロを飛ばす').click();
     ok('飛ばすボタン', take(), 'intro');
+    tap(200, 60);
+    await sleep(300);
+    ok('動画の側をさわっても、一覧は閉じない(帯を出し入れするだけ)', [$('.panel').classList.contains('on'), take()], [true, '']);
+    ok('場面と一覧は、となり合って重ならない', [Math.abs($('.scene').getBoundingClientRect().right - $('.panel').getBoundingClientRect().left) < 1.5, Math.round($('.panel').getBoundingClientRect().right)], [true, innerWidth]);
+    ok('字幕・ボタン・帯も、一覧の左に収まる', ['.subs', '.side.right', '.top', '.bottom', '.mid', '.hop.r'].filter((x) => !inScene($(x))), []);
+    ok('動画を置く場所も、一覧の左だけ', [T.room.x, T.room.x + T.room.w <= $('.panel').getBoundingClientRect().left + 1, T.room.h], [0, true, innerHeight]);
+    T.ad = 'ad';
+    ui.tick();
+    ok('広告のあいだは、動画に画面いっぱいを返す', [T.room, seen($('.panel'))], [null, false]);
+    T.ad = false;
+    ui.tick();
+    ok('広告が終わると、一覧がまた出る', [!!T.room, $('.panel').classList.contains('on'), prefs.list], [true, true, true]);
+    btn('設定').click();
+    ok('設定も、動画のとなりに出る', [$('.panel .ph').textContent, !!T.room], ['設定', true]);
+    tap(200, 60);
+    ok('設定は、外をさわると閉じて、一覧に戻る', $('.panel.on .ph').textContent, '字幕の一覧');
+    ui.setSubs(a, b);
+    ok('字幕が入れ替わっても、一覧は出たまま', [$('.panel.on .ph').textContent, root.querySelectorAll('.panel .row').length], ['字幕の一覧', 5]);
+    btn('字幕の一覧').click();
+    ok('一覧のボタンでも閉じる。動画は画面いっぱいに戻る', [$('.panel').classList.contains('on'), T.room, prefs.list], [false, null, false]);
+    take();
     T.extra = [];
     for (let i = 0; i < 8; i++) ui.tick();
     ok('無くなれば消える', $('.extra').children.length, 0);
@@ -400,7 +444,7 @@
     ok('見た目', [$('.wrap').classList.contains('box'), prefs.look], [true, 'box']);
     const set = (h) => [...root.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === h);
     ok('設定の見出しも、2回押しで拡大しない', [...root.querySelectorAll('.panel *')].filter((e) => !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).map((e) => e.tagName), []);
-    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['分からない単語', '英語のむずかしさ', 'だれのセリフか', '明るさ', '字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
+    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['分からない単語', '英語のむずかしさ', '熟語・決まり文句', 'だれのセリフか', '明るさ', '字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
     set('下の段').querySelectorAll('button')[2].click();
     ok('下の段を「なし」に', take(), 'pick b null');
     set('声').querySelectorAll('button')[1].click();
@@ -455,10 +499,8 @@
     btn('速さ').click();
     ok('速さ 1→0.85', [T.rate, $('.chip').textContent, prefs.rate], [0.85, '0.85×', 0.85]);
     go(20.6);
-    btn('もう一度').click();
-    await sleep(950);
     take();
-    btn('もう一度').click();
+    btn('ゆっくり').click();
     ok('ゆっくりは 0.7', take().split(',')[0], 'rate 0.7');
     await sleep(520);
     go(22);
@@ -560,6 +602,7 @@
     ui.setWho({ cast, at: said });
     ok('また出す', top([2]), ['（ジョン）Are you ready?']);
     shut();
+    shut(); // 設定の下にあった、一覧
     // 単語を見ている間に名前が届いても、選んだ語はそのまま
     ui.setSubs({ ...a, cues: N }, { ...b, cues: NJ });
     go(4);
@@ -962,7 +1005,7 @@
     const y2 = r2.querySelector('.line.a .w').getBoundingClientRect().top;
     await sleep(3700);
     U2.tick();
-    ok('案内のあいだは、帯をしまわず、字幕も動かない', [r2.querySelector('.wrap').classList.contains('bars'), Math.abs(r2.querySelector('.line.a .w').getBoundingClientRect().top - y2) < 1, t2()], [true, true, '英語の字幕の単語を押すと、意味が出ます']);
+    ok('案内のあいだは、帯をしまわず、字幕も動かない', [r2.querySelector('.wrap').classList.contains('bars'), Math.round(r2.querySelector('.line.a .w').getBoundingClientRect().top - y2), t2()], [true, 0, '英語の字幕の単語を押すと、意味が出ます']);
     await sleep(2800);
     U2.tick();
     ok('案内が消えてから、次の知らせ', t2(), '（名前）は、あとで出ます');
@@ -984,6 +1027,93 @@
     }
     U2.destroy();
     take();
+
+    // 調べる: 1文を、熟語とつくりまで
+    ui.setSubs(a, b);
+    T.play = true;
+    go(9.5);
+    take();
+    btn('調べる').click();
+    const doc = () => $('.card').textContent;
+    ok('調べる=止めて、2枚にまたがる文もまるごと', [take(), T.play, $('.card .say').textContent.slice(0, 20), $('.card .say').textContent.slice(-12)], ['pause,sentence ' + $('.card .say').textContent + '｜前から言おうと　思ってたことがあるんだけど 切り出せなくて', false, "I've been meaning to", 'bring it up.']);
+    await sleep(20);
+    ok('意味・熟語・つくり・例', ['切り出し方が分からなかった', 'bring up', 'つくりの説明', 'Bring it up now.'].filter((x) => !doc().includes(x)), []);
+    ok('熟語に線', [...$('.card .say').querySelectorAll('.idm')].map((x) => x.textContent).join(''), 'bring it up');
+    ok('調べているあいだは、字幕を隠す', getComputedStyle($('.subs')).visibility, 'hidden');
+    btn('bring up を保存').click();
+    await sleep(20);
+    ok('熟語を保存', (({ word, base, here, line }) => [word, base, here, line.slice(0, 4)])(saved[saved.length - 1]), ['bring it up', 'bring up', '切り出す', "I've"]);
+    [...root.querySelectorAll('.card .say .w')].find((x) => x.textContent === 'while').click();
+    ok('文の中の単語も調べられる', $('.card h3').textContent, 'while');
+    btn('文に戻る').click();
+    await sleep(20);
+    ok('文に戻る。同じ文は、もう聞きに行かない', [doc().includes('つくりの説明'), take().includes('sentence')], [true, false]);
+    btn('この文をゆっくり').click();
+    ok('カードから、その文をゆっくり', [$('.card').classList.contains('on'), take()], [false, 'rate 0.7,seek 5.88,play']);
+    await sleep(520);
+    go(11.3);
+    take();
+    go(9.5);
+    btn('調べる').click();
+    btn('調べる').click();
+    ok('もう一度押すと閉じて、続きから', [$('.card').classList.contains('on'), T.play, getComputedStyle($('.subs')).visibility], [false, true, 'visible']);
+
+    // 熟語の線。押すと、まとめて
+    ui.setIdiom({ '4|0': [{ t: 'bring it up', base: 'bring up', mean: '切り出す' }], '3|0': [{ t: 'bring it up', base: 'bring up', mean: '切り出す' }] });
+    go(9.6);
+    const idm = () => [...$('.line.a').querySelectorAll('.idm')].map((x) => x.textContent).join('');
+    ok('字幕の熟語に線', idm(), 'bring it up');
+    const w9 = (s) => [...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === s);
+    w9('it').click();
+    ok('熟語の中の語を押すと、熟語がまとめて出る', [$('.card h3').firstChild.textContent, [...root.querySelectorAll('.line.a .w.sel')].map((x) => x.textContent).join(' '), doc().includes('切り出す')], ['bring it up', 'bring it up', true]);
+    w9('it').click();
+    ok('もう一度押すと、その語だけ', [$('.card h3').firstChild.textContent, [...root.querySelectorAll('.line.a .w.sel')].map((x) => x.textContent).join(' ')], ['it', 'it']);
+    shut();
+    btn('設定').click();
+    set('熟語・決まり文句').querySelectorAll('button')[1].click();
+    ok('線を引かない', [prefs.idiom, idm(), take().includes('idiom')], [false, '', true]);
+    set('熟語・決まり文句').querySelectorAll('button')[0].click();
+    shut();
+
+    // 英語の訳が、あとから届く(日本のアニメ)
+    const JC = b.cues;
+    const mk = (f) => ({ id: 'yaku', lang: 'en', label: '英語(自動の訳)', solo: 'ja', sfx: false, cues: JC.map((x, i) => ({ s: x.s, e: x.e, t: f(i), sfx: x.sfx, wait: f(i) === '…' })) });
+    ui.setSubs(mk(() => '…'), b);
+    btn('字幕の一覧').click();
+    const rowsBefore = root.querySelectorAll('.panel .row').length;
+    go(13);
+    ok('訳が来るまでは「…」', [la(), lb()], ['…', 'いいから言って']);
+    btn('もう一度').click();
+    ui.fill(mk((i) => 'Line ' + i));
+    go(13);
+    ok('届いたら入れ替わる。一覧の行の数は同じ', [la().slice(0, 5), root.querySelectorAll('.panel .row').length === rowsBefore, rowsBefore > 3], ['Line ', true, true]);
+    btn('字幕の一覧').click();
+    await sleep(520);
+    ui.setSubs(a, b);
+
+    // キーボード(さっき別の画面を閉じたので、開き直す)
+    ui.close();
+    ui.open();
+    T.play = true;
+    go(13);
+    take();
+    const key = (code, k) => {
+      const e = new KeyboardEvent('keydown', { code, key: k || code, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    let leaked = 0;
+    const leak = () => leaked++;
+    document.addEventListener('keydown', leak);
+    ok('スペース=止める・流す', [key('Space', ' '), take(), key('Space', ' '), take()], [true, 'pause', true, 'play']);
+    ok('左右=10秒、下=次の文', [key('ArrowLeft'), take(), go(13), key('ArrowRight'), take(), go(13), key('ArrowDown'), take()].filter((x) => typeof x === 'string'), ['seek 3.00', 'seek 23.00', 'seek 19.90']);
+    ok('使ったキーは、サイトに渡さない', leaked, 0);
+    ok('ほかのキーは、じゃましない', [key('KeyZ'), leaked], [false, 1]);
+    key('KeyL');
+    ok('L=一覧', $('.panel').classList.contains('on'), true);
+    key('Escape', 'Escape');
+    ok('Esc=閉じる', $('.panel').classList.contains('on'), false);
+    document.removeEventListener('keydown', leak);
 
     // 字幕が片方だけ・無い
     ui.setSubs(a, null);

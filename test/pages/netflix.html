@@ -20,7 +20,7 @@
     ['T:2:0;1;ja;0;0;0;', 'ja', '日本語', { rawTrackType: 'subtitles', trackType: 'PRIMARY' }],
     ['T:2:0;1;ja;1;1;0;', 'ja', '日本語 (CC)', { rawTrackType: 'closedcaptions', trackType: 'ASSISTIVE' }],
     ['T:2:0;1;ja;0;1;0;', 'ja', '日本語 強制', { isForcedNarrative: true, rawTrackType: 'subtitles' }],
-  ].filter((t) => !(has('noja') && t[1] === 'ja'));
+  ].filter((t) => !(has('noja') && t[1] === 'ja') && !(has('noen') && t[1] === 'en'));
 
   function manifest(m) {
     // サーバーに頼む前の形(ここで字幕の形式が足される)
@@ -66,8 +66,9 @@
       { trackId: 'A:2:1;2;en;0;1;', bcp47: 'en', displayName: '英語 [オリジナル]', isNative: true, trackType: 'PRIMARY' },
       { trackId: 'A:2:1;2;en;1;1;', bcp47: 'en', displayName: '英語 - 音声ガイド', isNative: false, trackType: 'ASSISTIVE' },
     ];
-    let au = has('dub') ? audios[0] : audios[1];
-    let tx = has('capoff') ? texts[0] : texts[1];
+    if (has('anime')) audios.forEach((a) => ((a.isNative = a.bcp47 === 'ja'), (a.displayName = a.isNative ? '日本語 [オリジナル]' : a.displayName.replace(' [オリジナル]', '')))); // 日本の作品
+    let au = has('anime') ? audios[0] : has('dub') ? audios[0] : audios[1];
+    let tx = has('capoff') ? texts[0] : texts.find((t) => t.bcp47 === (has('anime') ? 'ja' : 'en')) || texts[1];
     let rate = 1;
     const hydrate = (id) => new Promise((ok, ng) => setTimeout(() => {
       const t = man.result.textTracks.find((x) => x.new_track_id === id);

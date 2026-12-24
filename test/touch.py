@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'test'))
 from edge import Browser  # noqa: E402
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
 BASE = os.environ.get('FUTA_BASE', 'http://localhost:5519/')
 
 
@@ -55,10 +55,10 @@ def main():
             check('空いた所を1回押すと、帯が出る', bars() and t.js('__log.join()') == '', t.js('__log.join()'))
             twice(w * 0.85, h * 0.3)
             time.sleep(0.45)
-            check('右を2回押すと、次の文へ', t.js('__log.join()').startswith('seek') and not bars(), t.js('__log.join()'))
+            check('右を2回押すと、10秒進む', 15.5 < float((t.js('__log.join()').split('seek ') + ['0'])[1]) < 20 and not bars(), t.js('__log.join()'))
             twice(w * 0.1, h * 0.3)
             time.sleep(0.45)
-            check('左を2回押すと、1つ前の文へ', t.js('__log.join()').startswith('seek') and not bars(), t.js('__log.join()'))
+            check('左を2回押すと、10秒戻る(はじめより前には行かない)', t.js('__log.join()').startswith('seek 0') and not bars(), t.js('__log.join()'))
             # 帯が出ると、押した所のすぐ下に大きな再生ボタンが来る。それが勝手に押されないこと
             for gap in (0.03, 0.12):
                 y = lambda: t.js("(() => { const r = ui.host.shadowRoot.querySelector('.mid .big').getBoundingClientRect(); return r.top + r.height / 2; })()")

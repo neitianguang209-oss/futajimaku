@@ -9,7 +9,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'test'))
 from edge import Browser  # noqa: E402
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
 
 
 def read(p):
@@ -195,11 +195,11 @@ def netflix_futsuu(b):
     c.f("FutaView.cur.ui.host.shadowRoot; FutaView.cur.ui.again()")
     time.sleep(0.4)
     c.check('もう一度: 文の頭へ', c.page("calls.filter((x) => x[0] === 'seek').length") == 2, c.page('JSON.stringify(calls.slice(-4))'))
-    c.f('FutaView.cur.ui.again()')  # 0.9秒以内なので1つ前の文
-    time.sleep(1.1)
-    c.f('FutaView.cur.ui.again()')
+    c.f('FutaView.cur.ui.again()')  # 続けて押したので1つ前の文
+    time.sleep(1.4)
+    c.f('FutaView.cur.ui.again(true)')
     time.sleep(0.3)
-    c.check('聞いている途中でもう1回押すと、ゆっくり', c.page("calls.some((x) => x[0] === 'rate' && x[1] < 1)"), c.page('JSON.stringify(calls.slice(-4))'))
+    c.check('「ゆっくり」を押すと、その文をゆっくり', c.page("calls.some((x) => x[0] === 'rate' && x[1] < 1)"), c.page('JSON.stringify(calls.slice(-4))'))
     # サイトのボタン
     c.page('site.skip(true)')
     time.sleep(0.9)
@@ -426,7 +426,7 @@ def netflix_nihongonashi(b):
 
 # AI が中身を理由に訳さなかった所は、空けたまま先へ進む
 def netflix_nihongonashi_kotowari(b):
-    pre = "globalThis.__y = []; __native.yaku = (b) => { __y.push(b.lines.join('|')); return { items: globalThis.__ok ? b.lines.map((t, i) => (i ? { i, ja: '訳' + t.slice(8, 15) } : null)).filter(Boolean) : [], no: 1 }; };"
+    pre = "globalThis.__y = []; __native.yaku = (b) => { if (b.to) return { items: [] }; __y.push(b.lines.join('|')); return { items: globalThis.__ok ? b.lines.map((t, i) => (i ? { i, ja: '訳' + t.slice(8, 15) } : null)).filter(Boolean) : [], no: 1 }; };"
     c = Case(b, 'https://www.netflix.com/watch/81000001?mode=noja', pre)
     toast = "(FutaView.cur.ui.host.shadowRoot.querySelector('.toast.on') || {}).textContent || ''"
     c.check('続けて断られたら、そう知らせる', c.wait('FutaView.cur && FutaView.cur.ui && /訳せませんでした/.test(' + toast + ') ? 1 : 0', 20), c.f(toast))
@@ -436,6 +436,84 @@ def netflix_nihongonashi_kotowari(b):
     c.check('英語の字幕は、そのまま', c.st()['a'] == '英語' and not c.st()['rest'], c.st())
     c.f('globalThis.__ok = 1; FutaView.cur.yaku.wait = 0; FutaView.site.seek(400)')
     c.check('また訳せるようになったら、その先から出す', c.wait("/^訳line/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.line.b').textContent) ? 1 : 0", 12), c.shown())
+    return c
+
+
+# 日本の作品で、英語の字幕が無い → 日本語の字幕から英語を作って、上の段に出す
+def netflix_anime(b):
+    pre = "globalThis.__en = []; __native.yaku = (b) => { if (b.to !== 'en') return { items: [] }; __en.push(b); return new Promise((ok) => setTimeout(ok, 900, { items: b.lines.map((t, i) => ({ i, t: 'EN ' + t })) })); };"
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=anime,noen', pre)
+    c.check('字幕2つの画面が開く(上は作った英語、下は日本語)', c.wait("FutaView.cur && FutaView.cur.a && FutaView.cur.a.id === 'yaku' && FutaView.cur.b ? 1 : 0", 20), c.st())
+    c.f('FutaView.site.seek(31)')
+    line = "FutaView.cur.ui.host.shadowRoot.querySelector('.line.%s').textContent"
+    c.check('英語が、同じ時刻の日本語の上に出る', c.wait("/^EN /.test(" + line % 'a' + ") ? 1 : 0", 8), c.shown())
+    x = c.shown()
+    c.check('同じ行どうし', x[0] == 'EN ' + (x[1] or ''), x)
+    n = json.loads(c.f("JSON.stringify(__en.map((x) => [x.action, x.to, x.lang, x.title, x.lines.length, x.lines.some((t) => /line/.test(t))]))"))
+    c.check('頼み方: 日本語を40行まで', n and n[0][:4] == ['yaku', 'en', 'ja', '作りものの物語'] and 0 < n[0][4] <= 40 and not n[0][5], n)
+    time.sleep(1.5)
+    c.check('同じ所を2度頼まない', len({json.dumps(b['lines']) for b in json.loads(c.f('JSON.stringify(__en)'))}) == int(c.f('__en.length')), c.f('__en.length'))
+    c.check('声は日本語のまま', not c.page("calls.some((x) => x[0] === 'audio' && /en/.test(x[1]))"), c.page('JSON.stringify(calls.slice(0, 8))'))
+    c.check('やさしい英語・熟語は、作った英語には頼まない', c.f("__named('cloud').some((x) => x.body.to === 'idiom' || x.body.to === 'easy')") is False)
+    return c
+
+
+# 日本の作品に、はじめから英語の字幕がある → そのまま2つ出す。もとが英語の作品に英語の字幕だけ無いときは、勝手に作らない
+def netflix_anime_eigo(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=anime')
+    c.check('英語の字幕があれば、それを使う', c.wait(READY, 20) and c.st()['a'].startswith('英語') and c.f("FutaView.cur.a.id !== 'yaku'"), c.st())
+    c2 = Case(b, 'https://www.netflix.com/watch/81000001?mode=noen')
+    c2.wait('FutaView.cur && FutaView.cur.ui && FutaView.cur.b ? 1 : 0', 20)
+    time.sleep(1.5)
+    c2.check('もとの声が英語なら、作らずに知らせる', c2.f('!FutaView.cur.a') is True and c2.f("!__named('cloud').some((x) => x.body.to === 'en')") is True, c2.st())
+    c2.f("(() => { const r = FutaView.cur.ui.host.shadowRoot; [...r.querySelectorAll('button')].find((x) => x.getAttribute('aria-label') === '設定').click(); [...r.querySelectorAll('.set')].find((x) => /上の段/.test(x.textContent)).querySelectorAll('button')[0]; [...r.querySelectorAll('.panel button')].find((x) => x.textContent === '英語(自動の訳)').click(); })()")
+    c2.check('設定で選ぶと、作る', c2.wait("__named('cloud').some((x) => x.body.to === 'en') ? 1 : 0", 8), c2.st())
+    c2.ok += c.ok
+    c2.ng += c.ng
+    return c2
+
+
+# 右の一覧を出すと、動画の絵が左へずれて、全部見える。閉じると戻る
+def netflix_zure(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001')
+    c.wait(READY)
+    time.sleep(0.6)
+    press(c, '字幕の一覧')
+    time.sleep(0.9)
+    box = "(() => { const v = FutaView.site.video().getBoundingClientRect(), p = FutaView.cur.ui.host.shadowRoot.querySelector('.panel').getBoundingClientRect(); return JSON.stringify([v.left, v.top, v.right, v.bottom, p.left, p.right, innerWidth, innerHeight, FutaView.site.video().currentTime].map((x) => Math.round(x))); })()"
+    x = json.loads(c.f(box))
+    c.check('一覧が右の端まであって、動画はその左に全部入る', x[5] == x[6] and x[2] <= x[4] + 1 and x[0] >= -1 and x[1] >= -1 and x[3] <= x[7] + 1 and x[2] - x[0] > 300, x)
+    c.f("FutaView.cur.ui.host.shadowRoot.querySelectorAll('.panel .row')[5].click()")
+    time.sleep(1)
+    y = json.loads(c.f(box))
+    c.check('行を押すと、そこから流れる。一覧は出たまま', y[4] == x[4] and y[8] != x[8] and c.f('!FutaView.site.video().paused') is True, y)
+    c.t.size(402, 874)
+    time.sleep(1)
+    z = json.loads(c.f(box))
+    c.check('たてに持ちかえると、一覧は下に。動画はその上に全部入る', z[4] == 0 and z[2] <= z[6] + 1 and z[2] - z[0] > 300 and z[3] < z[7] * 0.5, z)
+    c.t.size(874, 402)
+    time.sleep(0.8)
+    press(c, '字幕の一覧')
+    time.sleep(0.8)
+    w = json.loads(c.f("(() => { const v = FutaView.site.video().getBoundingClientRect(); return JSON.stringify([v.left, v.top, v.right, v.bottom, innerWidth, innerHeight, getComputedStyle(FutaView.site.video()).transform]); })()"))
+    c.check('閉じると、画面いっぱいに戻る', w[2] - w[0] >= w[4] - 1 and w[6] == 'none', w)
+    return c
+
+
+# 熟語の線と、1文を調べる
+def netflix_jukugo(b):
+    pre = "__native.yaku = (b) => (b.to === 'idiom' ? { items: b.lines.map((t, i) => ({ i, t: 'is line', base: 'be line', mean: '行である' })) } : b.to === 'bun' ? { ja: '訳した文', parts: [{ t: 'is line', base: 'be line', mean: '行である', note: '' }], gram: 'つくり', ex: null } : { items: [] });"
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    c.wait(READY)
+    c.f('FutaView.site.seek(31)')
+    c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
+    time.sleep(0.4)
+    c.check('字幕の熟語に線が付く', c.wait("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.line.a .idm')].map((x) => x.textContent).join('') === 'is line' ? 1 : 0", 10), c.shown())
+    press(c, '調べる')
+    c.check('調べると、文の意味と熟語が出る', c.wait("/訳した文/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.card').textContent) ? 1 : 0", 6), c.f("FutaView.cur.ui.host.shadowRoot.querySelector('.card').textContent"))
+    q = json.loads(c.f("JSON.stringify(__named('cloud').filter((x) => x.body.to === 'bun').map((x) => x.body))"))
+    c.check('頼み方: 文・日本語・前後の文', len(q) == 1 and q[0]['action'] == 'yaku' and q[0]['line'] == 'This is line 10 of story 1.' and q[0]['ja'] == '1話の10行目です' and len(q[0]['before']) == 3 and len(q[0]['after']) == 1, q)
+    c.check('調べているあいだは止まる', c.f('FutaView.site.video().paused') is True)
     return c
 
 
@@ -978,7 +1056,7 @@ def prime_koe(b):
 def main():
     names = [n for n in globals() if re.match(r'(netflix|prime)_', n) and callable(globals()[n])]
     want = sys.argv[1:]
-    names = [n for n in names if not want or any(w in n for w in want)]
+    names = [n for n in names if not want or n in want or any(w in n for w in want if w not in names)]  # 名前そのものなら、その1つだけ
     b = Browser()
     bad = 0
     try:

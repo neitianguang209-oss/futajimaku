@@ -8,7 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'test'))
 from edge import Browser  # noqa: E402
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
 BASE = os.environ.get('FUTA_BASE', 'http://localhost:5519/')
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, '.devdata')
 

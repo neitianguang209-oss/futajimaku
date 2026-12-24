@@ -111,6 +111,15 @@ Are you serious?
     has: () => true,
     leave: () => __log.push('leave'),
     pick: (s, x) => __log.push('pick ' + s + ' ' + (x && x.label)),
+    sentence: (x) => new Promise((ok) => setTimeout(() => ok({ ja: 'ずっと君に話そうと思っていたことがあるんだけど、どう切り出せばいいのか分からなかった。', parts: [{ t: 'figured out', base: 'figure out', mean: '(方法が)分かる', note: '考えて答えにたどり着く感じ。' }, { t: 'bring it up', base: 'bring up', mean: '(話を)切り出す', note: '言いにくい話題を口に出すとき。' }], gram: 'have been meaning to ～ =「ずっと～しようと思っていた」', ex: { en: 'She brought up money at dinner.', ja: '彼女は夕食でお金の話を持ち出した。' } }), q.has('slow') ? 60000 : 300)),
+    idiom: () => {},
+    room(r) {
+      const s = document.getElementById('v').style;
+      if (!r) return void (s.cssText = '');
+      const w = Math.min(r.w, (r.h * 16) / 9), h = (w * 9) / 16, gap = r.h - h;
+      s.cssText = `inset:auto;margin:0;left:${r.x + (r.w - w) / 2}px;top:${r.y + Math.max(0, Math.min(gap / 2, gap - r.foot))}px;width:${w}px;height:${h}px;aspect-ratio:auto`;
+    },
+    full: q.get('pc') ? () => __log.push('full') : null,
     whoNow: () => 'AI(Gemini)が台本を読んで当てているので、まちがうこともあります。',
     easy: () => __log.push('easy'),
     audio: (x) => __log.push('audio ' + x.label),
@@ -128,6 +137,7 @@ Are you serious?
     { n: 3, name: '祖母', full: '', who: '海辺の町に住んでいた', tags: [] },
   ];
   if (q.get('who')) ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 }, '1|1': { c: 1, q: true }, '2|0': { c: 1 }, '3|0': { c: 1 }, '4|0': { c: 2 }, '5|0': { c: 1 }, '6|0': { c: 2 } } });
+  if (q.get('idm') !== '0') ui.setIdiom({ '3|0': [{ t: 'figured out', base: 'figure out', mean: '分かる' }, { t: 'bring it up', base: 'bring up', mean: '切り出す' }], '2|0': [{ t: 'been meaning to', base: 'mean to', mean: '～するつもり' }], '4|0': [{ t: 'spit it out', base: 'spit it out', mean: 'はっきり言う' }], '5|0': [{ t: 'giving up', base: 'give up', mean: 'やめる' }] });
   if (q.get('easy')) ui.setEasy({ '2|0': { j: 3, t: 'I want to tell you something, but I didn’t know how.' }, '4|0': { j: 4, t: 'Just say it.' }, '5|0': { j: 5, t: 'I want to close the shop. I want to go back to my grandmother’s town by the sea.' } });
   // ?do=word:leave,word:the / mode:a / peek / set / list / hide … 開いた直後に、その状態にして写真を撮る
   const root = ui.host.shadowRoot;
