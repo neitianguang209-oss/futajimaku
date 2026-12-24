@@ -813,6 +813,8 @@ def prime_futsuu(b):
     c.wait("FutaView.site.video().currentTime > 30.5 ? 1 : 0")
     time.sleep(0.6)
     c.check('次の話の中身', c.shown() == ['This is line 10 of story 2.', '2話の10行目です'], c.shown())
+    # 住所が変わらなくても、「続きから」はその話を開く(番号と短い番号の組は、公開ページに書いてある本物)
+    c.check('話ごとの住所を、作品の番号から作る', c.f("FutaView.site.link('amzn1.dv.gti.30aaa366-745e-1127-277c-99e8095a7c86')") == 'https://www.amazon.co.jp/gp/video/detail/0I1BY5J6OXME348WU3A7IZWBD2/', c.f("FutaView.site.link('amzn1.dv.gti.30aaa366-745e-1127-277c-99e8095a7c86')"))
     c.f('FutaView.leave()')
     time.sleep(0.6)
     c.check('戻ると、サイトの閉じるボタンが押される', c.page("calls.some((x) => x[0] === 'close')") and not c.st()['ui'], c.st())

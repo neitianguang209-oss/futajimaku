@@ -352,7 +352,8 @@ final class FlowTests: XCTestCase {
         if let p = now.buttons["もう一度"] {
             point(p[0], p[1]).press(forDuration: 0.9)
             see("長く押すと、同じ文をくり返す", 6) { $0.s("loop") == "くり返し" }
-            pause(1)
+            pause(4)
+            see("指を離したあとも、くり返したまま", 1) { $0.s("loop") == "くり返し" }
             press("もう一度")
             see("もう1回押すと、やめる", 6) { $0.s("loop").isEmpty }
         }
@@ -363,11 +364,24 @@ final class FlowTests: XCTestCase {
             return XCTFail("単語が無い")
         }
         point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).tap()
-        see("単語を押すと、止まって意味が出る", 16) { $0.b("paused") && $0.s("card").contains(text) }
+        // 場所を読んでから押すまでに字幕が替わることがある。そのときは、いま出ている行の単語の意味が出ていればよい
+        see("単語を押すと、止まって意味が出る", 16) { n in
+            n.b("paused") && ([text] + n.words.compactMap { $0[0] as? String }).contains { $0.count > 2 && n.s("card").contains($0) }
+        }
         see("この場面での意味が出る", 12) { $0.s("card").contains("分かる") }
         shot(name + "-word")
         press("閉じる")
         see("閉じると、続きから流れる", 8) { !$0.b("paused") && $0.s("card").isEmpty }
+        // 少し長めに押しても同じ(離したあとに click が遅れて届き、開いたカードが消えることがあった)
+        fresh()
+        if let w = now.words.max(by: { ($0[0] as? String ?? "").count < ($1[0] as? String ?? "").count }) {
+            point((w[1] as? NSNumber)?.doubleValue ?? 0, (w[2] as? NSNumber)?.doubleValue ?? 0).press(forDuration: 0.8)
+            see("単語を長めに押しても、意味が出る", 10) { $0.b("paused") && !$0.s("card").isEmpty }
+            pause(4)
+            see("長めに押して離したあとも、意味は出たまま", 1) { $0.b("paused") && !$0.s("card").isEmpty }
+            press("閉じる")
+            see("閉じると、また流れる", 8) { !$0.b("paused") && $0.s("card").isEmpty }
+        }
         // 1回押すと帯が出る。流れているあいだは、しばらくすると消える
         m = now.mark
         empty().tap()

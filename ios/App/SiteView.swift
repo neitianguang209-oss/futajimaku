@@ -233,7 +233,10 @@ extension SiteView: WKNavigationDelegate {
         shell?.watch(false, next: true)
         falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
         Log.add("落ちた", ["service": service.rawValue, "n": falls.count, "t": here?["t"] ?? 0])
-        if falls.count > 3 { shell?.trouble(true) } else if let next { go(next) } else { w.reload() }
+        if falls.count > 3 {
+            miss = next // 「もう一度ためす」で、見ていた所から開く
+            shell?.trouble(true)
+        } else if let next { go(next) } else { w.reload() }
     }
 
     /// 見ている所から開く住所。読み直すだけだと、プライムは作品のページに戻り、ほかは開いたときの場所からになることがある

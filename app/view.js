@@ -845,6 +845,19 @@
   // 押されたら f。iPhone は、押しているあいだに字幕が替わると click をくれないことがある(新しく出た単語を「先に見せる物」とみなす)。
   // ほかの指が画面に乗ったままのときも、くれない。そこで、指を離した知らせで動かす。click は、マウスと読み上げのために残す
   let flowed = 0; // 設定や一覧が、指の勢いで最後に流れたとき
+  // 少し長めに押すと、touchend で止めたはずの click が、あとから届くことがある(iOS 27 で確かめた。離して 0.02〜2.5秒後)。
+  // そのままだと2回押したことになり、くり返しや意味のカードがすぐ消える。次に指を置くまでに届いた物は、もう動かした分の残りなので捨てる
+  let done = -1e9; // 指を離した知らせで、最後に動かしたとき
+  const fresh = () => (done = -1e9);
+  addEventListener('touchstart', fresh, { capture: true, passive: true });
+  addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && fresh(), true);
+  for (const n of ['mousedown', 'mouseup', 'click']) {
+    addEventListener(n, (e) => {
+      if (!e.detail || performance.now() - done > 5000) return; // detail が 0 なのは、キーボード・読み上げ・台本が押した物
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }, true);
+  }
   function onPress(b, f) {
     let d = null; // 指を置いた所
     b.addEventListener('click', (e) => (e.stopPropagation(), f(e)));
@@ -859,7 +872,8 @@
       d = null;
       if (!s || s.id !== p.identifier || !e.cancelable || Math.hypot(p.clientX - s.x, p.clientY - s.y) > Math.max(10, innerWidth * 0.018)) return;
       if (s.flow || (s.box && Math.abs(s.box.scrollTop - s.top) > 1)) return; // 流れているのを止めただけ・送っただけ
-      e.preventDefault(); // このあとの click は来ない
+      e.preventDefault(); // ふつうは、これでこのあとの click が来なくなる
+      done = performance.now();
       f(e);
     });
   }
@@ -2960,6 +2974,13 @@ svg .f { fill: currentColor; }
       name: 'プライム・ビデオ',
       home: 'https://www.amazon.co.jp/gp/video/storefront',
       id: () => (now ? now.key : ''),
+      // その話だけを開く住所。続けて次の話へ進んでも、ページの住所は前の話のままのことがあるので、作品の番号から作る。
+      // サイトの「話ごとの再生」が使う短い番号は、長い番号の頭に 1 を付けて36進数に直したもの
+      link(id) {
+        const g = /\.gti\.([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.exec(id || '');
+        const p = location.pathname;
+        return location.origin + (g ? p.replace(/(\/detail\/)[^/]+/, (s, a) => a + '0' + BigInt('0x1' + g[1].replace(/-/g, '')).toString(36).toUpperCase()) : p);
+      },
       video: () => (now ? now.v : null),
       step,
       ad,
@@ -3279,7 +3300,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       return c.shift;
     },
   });
-  const pageUrl = (c) => location.origin + location.pathname + (KEY === 'youtube' ? '?v=' + c.id : '');
+  const pageUrl = (c) => (S.link ? S.link(c.id) : location.origin + location.pathname + (KEY === 'youtube' ? '?v=' + c.id : ''));
 
   const envOf = (c) => ({
     prefs: () => prefs,

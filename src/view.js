@@ -207,7 +207,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       return c.shift;
     },
   });
-  const pageUrl = (c) => location.origin + location.pathname + (KEY === 'youtube' ? '?v=' + c.id : '');
+  const pageUrl = (c) => (S.link ? S.link(c.id) : location.origin + location.pathname + (KEY === 'youtube' ? '?v=' + c.id : ''));
 
   const envOf = (c) => ({
     prefs: () => prefs,

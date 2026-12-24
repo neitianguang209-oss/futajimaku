@@ -298,6 +298,13 @@
       name: 'プライム・ビデオ',
       home: 'https://www.amazon.co.jp/gp/video/storefront',
       id: () => (now ? now.key : ''),
+      // その話だけを開く住所。続けて次の話へ進んでも、ページの住所は前の話のままのことがあるので、作品の番号から作る。
+      // サイトの「話ごとの再生」が使う短い番号は、長い番号の頭に 1 を付けて36進数に直したもの
+      link(id) {
+        const g = /\.gti\.([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.exec(id || '');
+        const p = location.pathname;
+        return location.origin + (g ? p.replace(/(\/detail\/)[^/]+/, (s, a) => a + '0' + BigInt('0x1' + g[1].replace(/-/g, '')).toString(36).toUpperCase()) : p);
+      },
       video: () => (now ? now.v : null),
       step,
       ad,

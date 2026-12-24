@@ -242,6 +242,29 @@
     lift([...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just'), true);
     ok('一覧と、意味のカードが重ならない', [$('.panel').classList.contains('on'), $('.card').classList.contains('on')], [false, true]);
     shut();
+    // 長めに押すと、touchend を止めても、click があとから届く(iOS 27)。もう動かした分の残りなので、捨てる
+    const late = (e) => {
+      const r = e.getBoundingClientRect();
+      const x = { bubbles: true, cancelable: true, composed: true, detail: 1, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      return ['mousedown', 'mouseup', 'click'].map((n) => !e.dispatchEvent(new MouseEvent(n, x))).join();
+    };
+    const just = () => [...root.querySelectorAll('.line.a .w')].find((x) => x.textContent === 'just');
+    go(12.5);
+    lift(just(), false);
+    ok('長めに押した単語の意味が、遅れて届いた click で消えない', [late(just()), $('.card').classList.contains('on'), $('.card h3').textContent], ['true,true,true', true, 'just']);
+    shut();
+    const again = btn('もう一度');
+    again.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await sleep(600);
+    again.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    lift(again, false);
+    ok('長押しのくり返しが、遅れて届いた click で止まらない', [late(again), again.lastChild.textContent], ['true,true,true', 'くり返し中']);
+    lift(again, false);
+    ok('もう1回押すと、やめる', again.lastChild.textContent, 'もう一度');
+    again.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'mouse' }));
+    again.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
+    take();
+    ok('指で押したすぐあとでも、マウスの click は効く', [late(again), take() !== ''], ['false,false,false', true]);
     await sleep(340);
     take();
     // ペン(iPad)は、touch と pointer の両方が届く。1回は1回と数える
