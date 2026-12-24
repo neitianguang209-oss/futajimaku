@@ -834,17 +834,18 @@ svg .f { fill: currentColor; }
       aim = null;
       if (g && !rest) g();
     }
-    const justGone = () => gone.filter((g) => performance.now() - g.at <= LATE * 1000);
+    // 小さな単語は、ねらうのに少し長くかかる(0.45秒)。ボタンは0.3秒
+    const justGone = (ms) => gone.filter((g) => performance.now() - g.at <= ms);
     function keepOld() {
       // 入れ替える前の字幕と、くり返しの折り返しで一瞬だけ見えるとなりの文は、覚えない
       if (sel || drawn.A !== A || (loop && !drawn.a.some((i) => i >= loop.u.i && i <= loop.u.j))) return;
       const es = [...subs.querySelectorAll(TAPS)];
-      gone = justGone();
+      gone = justGone(450);
       if (es.length) gone.push({ at: performance.now(), i: drawn.a.length ? drawn.a[0] : -1, es, rs: es.map((e) => e.getBoundingClientRect()) });
     }
     function missed(x, y) {
       if (sel) return null;
-      for (const g of justGone()) {
+      for (const g of justGone(450)) {
         // 重なっている所は、あとから描いた方が上
         for (let k = g.es.length - 1; k >= 0; k--) {
           const r = g.rs[k];
@@ -1290,7 +1291,7 @@ svg .f { fill: currentColor; }
     }
     // いま見ている文。消えていれば直前の文、次の文に替わった直後なら見ていた文(ボタンで飛んだときは、いまの文)
     function inView() {
-      const g = !sel && ad.playing() && justGone().find((x) => A[x.i] && Math.abs(timeNow() - A[x.i].e) < 0.6);
+      const g = !sel && ad.playing() && justGone(LATE * 1000).find((x) => A[x.i] && Math.abs(timeNow() - A[x.i].e) < 0.6);
       return g ? g.i : cur.a.length ? cur.a[0] : C.lower(A, ad.time() + 0.01) - 1;
     }
     // 見ている文を、まるごと保存

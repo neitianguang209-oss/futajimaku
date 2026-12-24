@@ -185,11 +185,11 @@
     tap(W * 0.5);
     tap(W * 0.5);
     ok('まんなかを2回=止める', take(), 'pause');
-    await sleep(340);
+    await sleep(490);
     tap(W * 0.5);
     tap(W * 0.5);
     ok('もう1度で再生', take(), 'play');
-    await sleep(340);
+    await sleep(490);
     const was = $('.wrap').classList.contains('bars');
     tap(W * 0.5);
     await sleep(300);
@@ -207,18 +207,18 @@
     };
     const ptr = (n, x) => $('.touch').dispatchEvent(new PointerEvent(n, { bubbles: true, clientX: x, clientY: 100, pointerId: 5, isPrimary: true, pointerType: 'touch' }));
     const push = (x, end = 'pointerup') => (ptr('pointerdown', x), yubi('touchstart', x), ptr(end, x), yubi('touchend', x));
-    await sleep(340);
+    await sleep(490);
     ok('指で押したあと、拡大も、後から届く click も起きない', [yubi('touchstart', W * 0.5), yubi('touchend', W * 0.5)], [true, true]);
-    await sleep(340);
+    await sleep(490);
     ok('指の1回は、1回と数える(2つの知らせで2回にならない)', [take(), $('.wrap').classList.contains('bars')], ['', was]);
     push(W * 0.5, 'pointercancel');
     push(W * 0.5, 'pointercancel');
     ok('指でまん中を2回=止める(pointer が打ち切られても)', take(), 'pause');
-    await sleep(340);
+    await sleep(490);
     push(W * 0.5);
     push(W * 0.5);
     ok('指でもう1度2回=再生', take(), 'play');
-    await sleep(340);
+    await sleep(490);
     const now2 = $('.wrap').classList.contains('bars');
     yubi('touchstart', W * 0.5);
     yubi('touchstart', W * 0.5, 1);
@@ -236,11 +236,11 @@
     other(21, W * 0.5);
     other(22, W * 0.5);
     ok('親指を置いたままでも、反対の指の2回押しを数える', take(), 'pause');
-    await sleep(340);
+    await sleep(490);
     other(23, W * 0.5);
     other(24, W * 0.5);
     ok('もう1度2回押すと、再生', take(), 'play');
-    await sleep(340);
+    await sleep(490);
     const now3 = $('.wrap').classList.contains('bars');
     tell('touchend', [], thumb);
     await sleep(300);
@@ -312,7 +312,7 @@
     again.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
     take();
     ok('指で押したすぐあとでも、マウスの click は効く', [late(again), take() !== ''], ['false,false,false', true]);
-    await sleep(340);
+    await sleep(490);
     take();
     // ペン(iPad)は、touch と pointer の両方が届く。1回は1回と数える
     const now4 = $('.wrap').classList.contains('bars');
@@ -377,7 +377,7 @@
     ok('意味を見ているあいだは、その文を出したまま', la().slice(0, 11), 'but I never');
     tap(10, 10);
     ok('画面をさわると閉じて、続きから', [$('.card').classList.contains('on'), take()], [false, 'play']);
-    await sleep(340);
+    await sleep(490);
 
     // 選んでいる間に字幕が描き直されても、色とカードは残る
     go(10);
@@ -402,7 +402,7 @@
     saved.length = 1;
     take();
     T.play = true;
-    await sleep(340);
+    await sleep(490);
 
     // 文まるごとの保存(消えた直後でも)
     go(14.6);
@@ -789,7 +789,7 @@
       go(3.6);
       ok('閉じると、いまの字幕に戻る', [la(), T.play], ['（デイナ）She never returned it.', true]);
       go(2);
-      await sleep(340);
+      await sleep(490);
       let p = spot(word('ladder'));
       go(3.5);
       poke(p);
@@ -801,14 +801,14 @@
       ok('字幕が消えた直後も同じ', [poke(p), ...card1()], ['touch', 'returned', '（デイナ）She never returned it.']);
       shut();
       go(2);
-      await sleep(340);
+      await sleep(490);
       lift(root.querySelector('.nm'), false, 0, () => go(3.5));
       ok('名前を押しているあいだに替わっても、その人とそのセリフ', card1(), ['ジョン', '（ジョン）Dana borrowed the ladder.']);
       shut();
       // 指の下に何が来ていても、消えた方を動かす
       const late = async (t0, e, t1) => {
         go(t0);
-        await sleep(340);
+        await sleep(490);
         p = spot(e());
         go(t1);
         const what = poke(p);
@@ -831,7 +831,7 @@
       T.play = true;
       // 続けて2回描き直されても、ねらっていた方
       go(2);
-      await sleep(340);
+      await sleep(490);
       p = spot(word('ladder'));
       go(3.5);
       go(6);
@@ -844,20 +844,20 @@
       shut();
       // 「調べる」も、替わった直後なら見ていた文。ボタンで飛んだあとは、いまの文
       go(2.9);
-      await sleep(340);
+      await sleep(490);
       take();
       go(3.1);
       btn('調べる').click();
       ok('替わった直後の「調べる」は、見ていた文', take().split('｜')[0], 'pause,sentence Dana borrowed the ladder.');
       btn('調べる').click();
       go(1.2);
-      await sleep(340);
+      await sleep(490);
       take();
       go(3.9);
       btn('調べる').click();
       ok('飛んだ直後の「調べる」は、いまの文', take().split('｜')[0], 'pause,sentence She never returned it.');
       btn('調べる').click();
-      await sleep(340);
+      await sleep(490);
       await late(2, nm, 6);
       // 拾った文のカードを出したまま、もう一度・日本語を見る
       take();
@@ -871,7 +871,7 @@
       ok('長押しも、カードの文をくり返す', [take().split(',').slice(-2).join(), $('.again').lastChild.textContent], ['seek 0.88,play', 'くり返し中']);
       // くり返しの折り返しでは、となりの文が一瞬だけ見える。その文の単語とは、取りちがえない
       go(1.5);
-      await sleep(340);
+      await sleep(490);
       p = spot(word('borrowed'));
       go(3.05);
       go(1.02);
@@ -885,7 +885,7 @@
       ui.tick();
       // 広告が始まった瞬間に離した指では、何も動かさない
       go(2);
-      await sleep(340);
+      await sleep(490);
       T.play = true;
       take();
       lift(word('ladder'), false, 0, () => ((T.ad = 'ad'), ui.tick()));
@@ -895,7 +895,7 @@
       ok('広告が始まった瞬間に離した指では、広告を止めない', [inAd[0].includes('pause'), inAd[1]], [false, false]);
       take();
       // 単語と単語のすき間
-      await sleep(340);
+      await sleep(490);
       const [w1, w2] = [word('borrowed'), word('the')].map((x) => x.getBoundingClientRect());
       p = [w2.left - (w2.left - w1.right) * 0.3, w2.top + w2.height / 2];
       ok('単語と単語のすき間を押すと、近いほうの単語', [poke(p), ...card1()], ['touch', 'the', J]);
@@ -929,7 +929,7 @@
       $('.seg').children[0].click();
       // 指を置いているあいだに、訳ややさしい英語が届いた
       go(8.5);
-      await sleep(340);
+      await sleep(490);
       p = spot(word('Typical'));
       go(12);
       const held1 = root.elementFromPoint(...p);
@@ -948,7 +948,7 @@
       T.play = true;
       go(2);
       go(4);
-      await sleep(340);
+      await sleep(490);
       lift(word('returned'), false);
       ok('替わってしばらくしてからの指は、いまの字幕の単語', card1(), ['returned', '（デイナ）She never returned it.']);
       shut();
@@ -971,7 +971,7 @@
       go(4);
       p = spot(word('returned'));
       go(6);
-      await sleep(340);
+      await sleep(490);
       const was2 = $('.wrap').classList.contains('bars');
       poke(p);
       await sleep(300);
