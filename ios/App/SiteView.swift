@@ -82,7 +82,8 @@ final class SiteView: NSObject {
 
     private func reload() {
         #if SELFTEST
-        if let u = web.url, Demo.page(u) != nil { return go(u) } // 作りもののページは、読み直すと本物のサイトにつながってしまう
+        // 作りもののページは、読み直すと本物のサイトにつながってしまう(中身が止められた直後は、住所が空になる)
+        if let u = web.url ?? web.backForwardList.currentItem?.url, Demo.page(u) != nil { return go(u) }
         #endif
         web.reload()
     }
@@ -271,7 +272,7 @@ extension SiteView: WKNavigationDelegate {
             return
         }
         // 裏から戻った直後なら、新しい台本が届くのを少し待ってから開き直す(先に開くと、1つ前の版のまま見ることになる)
-        want = next ?? w.url // 待っているあいだに「更新」を押したときも、同じページが開くように
+        want = next ?? w.url ?? w.backForwardList.currentItem?.url // 待っているあいだに「更新」を押したときも、同じページが開くように
         let n = turns
         Task { [weak self] in
             await Scripts.shared.soon(3)

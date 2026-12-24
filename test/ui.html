@@ -414,6 +414,7 @@
     tap(200, 60);
     await sleep(300);
     ok('動画の側をさわっても、一覧は閉じない(帯を出し入れするだけ)', [$('.panel').classList.contains('on'), take()], [true, '']);
+    for (let i = 0; i < 20 && Math.round($('.panel').getBoundingClientRect().right) !== innerWidth; i++) await sleep(100); // 出てくる動きが終わるまで
     ok('場面と一覧は、となり合って重ならない', [Math.abs($('.scene').getBoundingClientRect().right - $('.panel').getBoundingClientRect().left) < 1.5, Math.round($('.panel').getBoundingClientRect().right)], [true, innerWidth]);
     ok('字幕・ボタン・帯も、一覧の左に収まる', ['.subs', '.side.right', '.top', '.bottom', '.mid', '.hop.r'].filter((x) => !inScene($(x))), []);
     ok('動画を置く場所も、一覧の左だけ', [T.room.x, T.room.x + T.room.w <= $('.panel').getBoundingClientRect().left + 1, T.room.h], [0, true, innerHeight]);

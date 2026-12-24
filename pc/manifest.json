@@ -1,0 +1,77 @@
+{
+  "manifest_version": 3,
+  "name": "ふたじまく",
+  "description": "YouTube・Netflix・プライム・ビデオに、英語と日本語の字幕を2つ同時に出す、自分専用の道具。",
+  "version": "2026.1225.631",
+  "minimum_chrome_version": "121",
+  "icons": { "32": "icons/favicon-32.png", "192": "icons/icon-192.png" },
+  "action": { "default_title": "ふたじまくのホームを開く", "default_icon": { "32": "icons/favicon-32.png", "192": "icons/icon-192.png" } },
+  "background": { "service_worker": "back.js" },
+  "permissions": ["alarms", "offscreen", "storage"],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://www.netflix.com/*",
+    "https://www.primevideo.com/*",
+    "https://www.amazon.co.jp/*",
+    "https://www.amazon.com/*",
+    "https://neitianguang209-oss.github.io/futajimaku/*",
+    "https://gzayrjlhruhvklsidraw.supabase.co/*",
+    "https://*.nflxvideo.net/*",
+    "https://*.nflxso.net/*",
+    "https://*.nflxext.com/*",
+    "https://*.pv-cdn.net/*",
+    "https://*.media-amazon.com/*",
+    "https://*.aiv-cdn.net/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.netflix.com/*",
+        "https://www.primevideo.com/*",
+        "https://www.amazon.co.jp/gp/video/*",
+        "https://www.amazon.co.jp/*/gp/video/*",
+        "https://www.amazon.co.jp/dp/*",
+        "https://www.amazon.co.jp/*/dp/*",
+        "https://www.amazon.com/gp/video/*",
+        "https://www.amazon.com/*/gp/video/*",
+        "https://www.amazon.com/dp/*",
+        "https://www.amazon.com/*/dp/*"
+      ],
+      "js": ["hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.netflix.com/*",
+        "https://www.primevideo.com/*",
+        "https://www.amazon.co.jp/gp/video/*",
+        "https://www.amazon.co.jp/*/gp/video/*",
+        "https://www.amazon.co.jp/dp/*",
+        "https://www.amazon.co.jp/*/dp/*",
+        "https://www.amazon.com/gp/video/*",
+        "https://www.amazon.com/*/gp/video/*",
+        "https://www.amazon.com/dp/*",
+        "https://www.amazon.com/*/dp/*"
+      ],
+      "js": ["bridge.js", "view.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://neitianguang209-oss.github.io/futajimaku/", "https://neitianguang209-oss.github.io/futajimaku/?*", "https://neitianguang209-oss.github.io/futajimaku/index.html*"],
+      "js": ["home-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://neitianguang209-oss.github.io/futajimaku/", "https://neitianguang209-oss.github.io/futajimaku/?*", "https://neitianguang209-oss.github.io/futajimaku/index.html*"],
+      "js": ["bridge.js", "home-bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

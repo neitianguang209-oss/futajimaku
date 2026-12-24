@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>作りものの動画 - YouTube</title>
+<style>body{margin:0;background:#fff}#page{transform:translateZ(0);width:900px;margin:20px auto}#movie_player{position:relative;width:640px;height:360px;background:#000;overflow:hidden}.html5-video-container{position:relative}video{position:absolute;width:640px;height:360px;left:0;top:0}.ytp-caption-window-container{position:absolute;bottom:20px;color:#fff}</style></head>
+<body><div id="page"><div id="movie_player" class="html5-video-player"><div class="html5-video-container"><video class="html5-main-video video-stream"></video></div><div class="ytp-caption-window-container">サイトの字幕</div></div><h1>作りものの動画</h1><p>ほかの動画の一覧</p></div>
+<script>
+// 作りものの YouTube(パソコン用のページ)。命令の名前と形は、本番のプレーヤーに合わせてある。本番と同じで innerHTML は使わせない(test/pc.py が付ける見出し)
+(function () {
+  const p = document.getElementById('movie_player');
+  const v = p.querySelector('video');
+  const id = new URLSearchParams(location.search).get('v');
+  const calls = (window.calls = []);
+  const track = (languageCode, name) => ({ baseUrl: '/api/timedtext?v=' + id + '&lang=' + languageCode, languageCode, vssId: '.' + languageCode, name: { simpleText: name }, isTranslatable: true });
+  Object.assign(p, {
+    getPlayerResponse: () => ({ videoDetails: { videoId: id, title: '作りものの動画', author: 'だれか', lengthSeconds: '640' }, playabilityStatus: { status: 'OK' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [track('en', '英語'), track('ja', '日本語')] } }, streamingData: { adaptiveFormats: [] } }),
+    getVideoData: () => ({ video_id: id }),
+    getPlayerState: () => (v.paused ? 2 : 1),
+    getCurrentTime: () => v.currentTime,
+    getDuration: () => v.duration,
+    getAvailableAudioTracks: () => [],
+    getAudioTrack: () => null,
+    playVideo: () => v.play(),
+    pauseVideo: () => v.pause(),
+    seekTo: (t) => (v.currentTime = t),
+    isMuted: () => v.muted,
+    unMute: () => (v.muted = false),
+    loadModule: () => {},
+    getOption: (m, k) => (k === 'tracklist' ? [{ languageCode: 'en' }, { languageCode: 'ja' }] : {}),
+    setOption: (m, k, x) => (calls.push([k, x]), x.languageCode && cap(x.languageCode)),
+  });
+  // 字幕の住所には「通行証」(pot)が要る。プレーヤーだけが知っている
+  const cap = (l) => fetch('/api/timedtext?v=' + id + '&lang=' + l + '&fmt=json3&pot=PASS').then((r) => r.text());
+  if (!id) return;
+  v.src = '/fake/silence.wav';
+  v.play().catch((e) => calls.push(['noplay', e.name]));
+})();
+</script></body></html>

@@ -93,7 +93,7 @@ def pv_res(u, r):
         {'audioTrackId': 'en-us_dialog_0', 'languageCode': 'en-us', 'displayName': 'English', 'audioSubtype': 'dialog'},
         {'audioTrackId': 'en-us_descriptive_0', 'languageCode': 'en-us', 'displayName': 'English [Audio Description]', 'audioSubtype': 'descriptive'}]}]}}}}
     if b.get('timedTextUrlsRequest'):
-        o['timedTextUrls'] = {'result': {'subtitleUrls': subs, 'forcedNarrativeUrls': []}}
+        o['timedTextUrls'] = {'result': {'subtitleUrls': [] if q.get('nosub') else subs, 'forcedNarrativeUrls': []}}
     return 200, {'content-type': 'application/json', 'access-control-allow-origin': 'https://www.amazon.co.jp', 'access-control-allow-credentials': 'true'}, json.dumps(o)
 
 
@@ -420,7 +420,7 @@ def netflix_nihongonashi(b):
     time.sleep(1.5)
     c.check('訳が、同じ時刻の英語の下に出る', c.shown()[1].startswith('訳「'), c.shown())
     n = json.loads(c.f("JSON.stringify(__named('cloud').filter((x) => !x.body.to).map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
-    c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 14 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
+    c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 16 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
     return c
 
 
@@ -436,6 +436,41 @@ def netflix_nihongonashi_kotowari(b):
     c.check('英語の字幕は、そのまま', c.st()['a'] == '英語' and not c.st()['rest'], c.st())
     c.f('globalThis.__ok = 1; FutaView.cur.yaku.wait = 0; FutaView.site.seek(400)')
     c.check('また訳せるようになったら、その先から出す', c.wait("/^訳line/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.line.b').textContent) ? 1 : 0", 12), c.shown())
+    # YouTube には、サイトの粗い訳がある。AI が断った文では、それを消さずに残す
+    c.f("FutaView.cur.yaku.rough = FutaView.cur.yaku.units.map((u, i) => ({ s: u.s, e: u.e, t: '粗い' + i })); FutaView.cur.yaku.wait = 0; FutaView.site.seek(480)")
+    c.wait("(FutaView.cur.b.cues || []).some((x) => /^粗い/.test(x.t)) ? 1 : 0", 12)
+    c.f('FutaView.site.seek(4)')
+    c.check('AI が断った文には、サイトの粗い訳を残す', c.wait("/^粗い/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.line.b').textContent) ? 1 : 0", 8), c.shown())
+    return c
+
+
+# 訳が時間切れで途中までしか返らない・読めない答えが続く・字幕をどけているあいだ
+def netflix_nihongonashi_tochuu(b):
+    pre = "globalThis.__y = []; __native.yaku = (b) => { if (b.to) return { items: [] }; __y.push(b.lines); const n = __y.length; if (globalThis.__bad) throw new Error('いまは AI につながりません'); return { items: b.lines.map((t, i) => ({ i, ja: '訳' + t.slice(8, 15) })).filter((x) => n > 1 || (x.i < 5 && x.i !== 2)) }; };"
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=noja', pre)
+    c.wait('(globalThis.__y || []).length > 2 ? 1 : 0', 20)
+    y = json.loads(c.f('JSON.stringify(__y)'))
+    c.check('途中までしか返らなければ、残りをもう一度頼む', len(y[0]) == 16 and y[1] == y[0][5:], [len(x) for x in y])
+    c.check('間の1つだけ抜けた文は、あきらめて先へ進む', y[0][2] not in y[1] and all(y[0][2] not in x for x in y[1:]), y[:2])
+    at = json.loads(c.f("JSON.stringify([FutaView.cur.yaku.ja.slice(0, 16), FutaView.cur.yaku.units.length])"))
+    c.check('残りの訳も入る', all(at[0][i].startswith('訳') for i in range(16) if i != 2) and at[0][2] == '\u200b', at)
+    c.check('次からは、いつも同じ所で区切る(裏側の控えが使えるように)', len(y[2]) == 16, [len(x) for x in y])
+    # 字幕をどけているあいだは、頼まない
+    press(c, '設定')
+    c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('button')].find((x) => x.textContent === '字幕の画面をいったんどける').click()")
+    c.wait('FutaView.cur.ui.now.rest ? 1 : 0', 4)
+    time.sleep(1)
+    k = c.f('__y.length')
+    c.f('FutaView.site.seek(420)')
+    time.sleep(2.5)
+    c.check('字幕をどけているあいだは、AI に頼まない', c.f('FutaView.cur.ui.now.rest') and c.f('__y.length') == k, [k, c.f('__y.length')])
+    c.f("globalThis.__bad = 1; FutaView.cur.ui.host.shadowRoot.querySelector('.note').click()")
+    c.check('戻すと、また頼む', c.wait('!FutaView.cur.ui.now.rest && __y.length > ' + str(k) + ' ? 1 : 0', 8), c.f('__y.length'))
+    for _ in range(4):
+        time.sleep(0.8)
+        c.f('FutaView.cur.yaku.wait = 0')
+    y = json.loads(c.f('JSON.stringify(__y)'))[k:]
+    c.check('読めない答えが3回続いた所は、飛ばして先へ進む', len(y) > 3 and y[0] == y[1] == y[2] and y[3] != y[0], [x[0][:30] for x in y])
     return c
 
 
@@ -565,6 +600,23 @@ __native.who = (b) => {
 };
 """
 LINE = "FutaView.cur.ui.host.shadowRoot.querySelector('.line.a').textContent"
+
+
+# 名前の答えを待っているあいだに、先へ飛ばした
+def netflix_dare_tobasu(b):
+    pre = "globalThis.__who = []; __native.who = (b) => { __who.push(b); if (b.step === 'cast') { FutaView.cur.who.cuts = [0, 40, 80, 130, 190]; return { cast: [{ n: 1, name: 'ジョン', full: 'John', who: '', tags: [] }, { n: 2, name: 'デイナ', full: 'Dana', who: '', tags: [] }] }; } return new Promise(() => {}); };"
+    c = Case(b, 'https://www.netflix.com/watch/81000001', pre)
+    at = "JSON.stringify(__who.filter((x) => x.step === 'lines').map((x) => x.from))"
+    c.wait("(globalThis.__who || []).filter((x) => x.step === 'lines').length > 1 ? 1 : 0", 15)
+    time.sleep(1.5)
+    c.check('はじめは2つまで頼む', json.loads(c.f(at)) == [0, 40], c.f(at))
+    c.f('FutaView.site.seek(480)')
+    time.sleep(2)
+    c.check('先へ飛ばしたら、前の答えを待たずに、いまの所を頼む', json.loads(c.f(at)) == [0, 40, 130], c.f(at))
+    c.f('FutaView.site.seek(300)')
+    time.sleep(1.5)
+    c.check('それより多くは、いちどに頼まない', len(json.loads(c.f(at))) == 3, c.f(at))
+    return c
 
 
 def netflix_dare(b):
@@ -1041,6 +1093,19 @@ def prime_jimakunashi(b):
     c.page('site.adOn(false); site.v.currentTime = 45')
     c.check('字幕は届く', c.wait(READY, 15), c.st())
     c.check('画面に字幕が出ないままなら、ずれ無しとみなして出す', c.wait('FutaView.site.clock().ok ? 1 : 0', 40), c.st())
+    return c
+
+
+# 字幕が1つも無い作品
+def prime_jimakuzero(b):
+    c = Case(b, 'https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?mode=nosub')
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("document.getElementById('go').click()")
+    t0 = time.time()
+    toast = "(FutaView.cur && FutaView.cur.ui && FutaView.cur.ui.host.shadowRoot.querySelector('.toast.on') || {}).textContent || ''"
+    c.check('字幕の無い作品だと、すぐ知らせる', c.wait('/英語と日本語の字幕がありません/.test(' + toast + ') ? 1 : 0', 20) and time.time() - t0 < 14, [round(time.time() - t0, 1), c.f(toast)])
+    c.page("fetch('https://atv-ps-fe.amazon.co.jp/playback/prs/GetVodPlaybackResources?deviceID=x&titleId=amzn1.dv.gti.0001', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ globalParameters: { a: 1 }, vodPlaybackUrlsRequest: {}, timedTextUrlsRequest: { supportedTimedTextFormats: ['TTMLv2'] } }) })")
+    c.check('あとから字幕が届いたら、出す', c.wait(READY, 12), c.st())
     return c
 
 

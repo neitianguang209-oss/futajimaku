@@ -931,6 +931,8 @@
 @media (orientation: portrait) { :host { --fs: min(4.9vw, 2.75vh); } }
 /* 2回押しで拡大しない指定。この箱(shadow)の中には外側の指定が届かないので、全部の部品に付ける */
 * { box-sizing: border-box; touch-action: manipulation; }
+/* パソコンの一覧や設定の右はしに、白い太い棒が出ないように */
+@media (hover: hover) and (pointer: fine) { * { scrollbar-width: thin; scrollbar-color: rgba(128,128,128,.55) transparent; } }
 button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }
@@ -3098,6 +3100,7 @@ svg .f { fill: currentColor; }
     let lastAt = 0;
     let watched = null; // 見張っている、元の字幕の箱
     let asked = new Set();
+    const bare = new Set(); // 字幕が1つも無いと分かった作品
     let gone = 0;
 
     const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
@@ -3142,6 +3145,8 @@ svg .f { fill: currentColor; }
       // 広告が埋めこまれていると、動画の長さは本編より長い
       const v = vs.filter((x) => x.duration >= 300 || x.duration === Infinity).sort((a, b) => b.duration - a.duration)[0];
       if (!v) return null;
+      // パソコンでは、ふつうの買い物のページも通る。商品の動画を作品とまちがえないように、プレーヤーの部品があるときだけ
+      if (!all.length && !q('[class*="' + SDK + '"],[id^="' + SDK + '"]')) return null;
       const r = all.find((x) => x.id === urlId()) || all.filter((x) => x.len && v.duration * 1000 > x.len && v.duration * 1000 - x.len < 1500000)[0] || (now && now.r) || all[0] || null;
       return { v, r };
     }
@@ -3284,7 +3289,9 @@ svg .f { fill: currentColor; }
       now.r = f.r || now.r;
       if (now.r && !now.r.list.length && !asked.has(key)) {
         asked.add(key);
-        L.later('again', 15000, key).catch((e) => (L.why = String(e.message)));
+        const id = key;
+        // 頼み直して、返事が来たのに少し待っても一覧が空なら、字幕の無い作品
+        L.later('again', 15000, id).then(() => setTimeout(() => bare.add(id), 3000), (e) => (L.why = String(e.message)));
       }
       if (now.r && !sure && !near(f.v, now.r)) {
         // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
@@ -3425,7 +3432,7 @@ svg .f { fill: currentColor; }
       },
       tracks() {
         const r = now && now.r;
-        if (!r || !r.list.length) return null;
+        if (!r || !r.list.length) return r && bare.has(now.key) ? [] : null;
         const names = {};
         return r.list.map((t) => {
           let label = (t.label || root.FutaUI.names.long(t.lang)) + (t.cc && !/CC|SDH/.test(t.label) ? '[CC]' : '');
@@ -3890,6 +3897,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     }
     if (c.loaded) return;
     c.loaded = true;
+    c.empty = !list.length; // 字幕が1つも無い。あとから届いたら、取り直す(beat)
     await voice(c);
     if (c !== cur || !c.ui) return void (c.loaded = false); // 声を替えているあいだに閉じた。次に開いたとき、はじめから取り直す
     const m = mine(c);
@@ -3922,7 +3930,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const to = xs.find((a) => a.orig) || xs.find((a) => base(a.lang) === o && o !== 'ja');
     if (!to || to === on || base(to.lang) === 'ja') return;
     if (await Promise.resolve(to.set()).catch(() => false)) {
-      if (c.ui) c.ui.toast('もとの声(' + root.FutaUI.names.long(to.lang) + ')に切り替えました', 2200);
+      if (c.ui) c.ui.toast('もとの声(' + root.FutaUI.names.long(to.lang) + ')に切り替えました。戻すときは、設定の「声」で', 4000);
       await K.sleep(700);
     }
   }
@@ -3944,10 +3952,11 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     }, (e) => (L.why = '自動翻訳: ' + e.message));
     moreJa(c);
   }
+  const NONE = '\u200b'; // AI が訳せなかった行の印(YouTube の自動の訳があれば、それを残す)
   function paintJa(c) {
     const Y = c.yaku;
     if (c !== cur || !c.ui || !Y || Y.of !== c.a) return;
-    const good = Y.units.map((u, i) => (Y.ja[i] ? { s: u.s, e: u.e, t: Y.ja[i] } : null)).filter(Boolean);
+    const good = Y.units.map((u, i) => (Y.ja[i] && Y.ja[i] !== NONE ? { s: u.s, e: u.e, t: Y.ja[i] } : null)).filter(Boolean);
     let j = 0;
     const rest = Y.rough.filter((r) => {
       while (j < good.length && good[j].e <= r.s) j++;
@@ -3959,18 +3968,23 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (c.shown && c.shown.includes('|yaku|')) c.ui.patch(c.b);
     else show(c);
   }
+  // 混雑や電波のせいではなく、答えそのものが読めないことが、同じ所(i)で3回続いたか。続いたら、そこは飛ばして先へ進む
+  function stuck(Z, i, e) {
+    const bad = /AI につながりません|空でした|返ってきません/.test(String((e && e.message) || e));
+    Z.bad = { i, n: bad ? (Z.bad && Z.bad.i === i ? Z.bad.n : 0) + 1 : 0 };
+    return Z.bad.n > 2;
+  }
+  const UNITS = 16; // 日本語訳を1回に頼む文の数。少ないほど早く出る。いつも同じ所で区切るので、2回めからは裏側の控えが使える
   // 見ている所の少し先まで、まとめて訳を頼む
   async function moreJa(c) {
     const Y = c.yaku;
     if (!Y || Y.busy || Y.of !== c.a || now() < Y.wait) return;
     const t = vid ? vid.currentTime + k.off : 0;
-    const from = Math.max(0, Y.units.findIndex((u) => u.e > t - 1));
-    let i = from;
-    while (i < Y.units.length && Y.ja[i]) i++;
-    if (i >= Y.units.length || Y.units[i].s > t + 150) return;
-    const n = i === from ? 14 : 40; // はじめと、飛んだ直後は、少なく頼んで早く出す
+    let i = Y.units.findIndex((u, n) => u.e > t - 1 && !Y.ja[n]);
+    if (i < 0 || Y.units[i].s > t + 150) return;
+    i -= i % UNITS;
     const idx = [];
-    for (let j = i; j < Y.units.length && idx.length < n; j++) if (!Y.ja[j]) idx.push(j);
+    for (let j = i; j < Math.min(i + UNITS, Y.units.length); j++) if (!Y.ja[j]) idx.push(j);
     const say = (u) => Y.cues.slice(u.i, u.j + 1).map((x) => x.t).join(' ').replace(/\n/g, ' ');
     Y.busy = true;
     try {
@@ -3979,8 +3993,10 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       for (const x of xs) if (idx[x.i] !== undefined && x.ja) Y.ja[idx[x.i]] = x.ja;
       if (!xs.length && !(r && r.no)) throw new Error((r && r.error) || '訳が空でした');
       Y.fail = 0;
-      // 返ってこなかった行・AI が中身を理由に訳さなかった行(no)は、空けたまま先へ進む。何度も頼みつづけない
-      for (const j of idx) if (!Y.ja[j]) Y.ja[j] = '\u200b';
+      // 途中の抜けた行・AI が中身を理由に訳さなかった行(no)は、空けたまま先へ進む。何度も頼みつづけない。
+      // おしりがまとめて無いのは、時間切れで途中までしか返らなかったとき。そこは、次にもう一度頼む
+      const last = r.no || !xs.length ? idx.length : Math.max(...xs.map((x) => x.i));
+      idx.forEach((j, n) => n < last && !Y.ja[j] && (Y.ja[j] = NONE));
       paintJa(c);
       // まとめて断られることが続く動画では、しばらく頼まない
       Y.no = xs.length ? 0 : Y.no + 1;
@@ -3989,6 +4005,10 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     } catch (e) {
       Y.fail++;
       Y.wait = now() + Math.min(120000, 8000 * Y.fail);
+      if (stuck(Y, i, e)) {
+        for (const j of idx) Y.ja[j] = NONE;
+        Y.wait = 0;
+      }
       L.why = '訳: ' + ((e && e.message) || e);
       if (Y.fail === 1 && !Y.rough.length && !Y.of.rough && c.ui) c.ui.toast(((S.tracks() || []).some((t) => base(t.lang) === 'ja') ? '日本語の字幕を取れませんでした。' : '日本語の字幕が無い作品です。') + plain(e).message, 3200);
     } finally {
@@ -4047,6 +4067,13 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     } catch (e) {
       Q.fail++;
       Q.wait = now() + Math.min(120000, 8000 * Q.fail);
+      if (stuck(Q, i, e)) {
+        xs.forEach((_, m) => (Q.en[i * LINES + m] = ''));
+        Q.got[i] = true;
+        Q.wait = 0;
+        fillEn(Q);
+        if (c.a === Q && c === cur && c.ui && k.ok !== false) c.ui.fill(Q);
+      }
       L.why = '英訳: ' + ((e && e.message) || e);
       if (Q.fail === 1 && c.a === Q && c.ui) c.ui.toast('英語の字幕を、いまは作れません。' + plain(e).message, 5000);
     } finally {
@@ -4091,6 +4118,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     } catch (e) {
       Z.fail++;
       Z.wait = now() + Math.min(300000, 15000 * Z.fail); // おまけなので、だまって間をあける
+      if (stuck(Z, i, e)) [Z.got[i], Z.wait, Z.fail] = [true, 0, 0];
       if (Z.fail === 4) note('熟語の線が出ない', { text: String((e && e.message) || e).slice(0, 200) });
     } finally {
       Z.busy = false;
@@ -4188,7 +4216,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = G.ts.findIndex((x) => x.e > t - 1);
     if (n < 0) return;
     const i = G.cuts.findIndex((x) => x > n) - 1;
-    for (let j = i; j < G.cuts.length - 1 && (j === i || G.ts[G.cuts[j]].s < t + 300); j++) if (!G.got[j]) askWho(c, G, j);
+    for (let j = i; j < G.cuts.length - 1 && (j === i || G.ts[G.cuts[j]].s < t + 300); j++) if (!G.got[j]) askWho(c, G, j, j === i);
     // 途中から見たときも、前の所に出た人が「登場人物」に載るように。前に作った控えがあるときだけもらう(AI は使わない)
     for (let j = i - 1; j >= 0 && !G.busy.size && now() >= G.back; j--) if (!G.got[j] && !G.none[j]) pastWho(c, G, j);
   }
@@ -4224,8 +4252,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     G.told = s;
     c.ui.say(s);
   }
-  async function askWho(c, G, i) {
-    if (G.busy.has(i) || G.busy.size > 1) return;
+  async function askWho(c, G, i, here) {
+    if (G.busy.has(i) || G.busy.size > (here ? 2 : 1)) return; // 先へ飛ばしたときは、前の所の答えを待たずに、いま見ている所を頼む
     G.busy.add(i);
     if (i < 0 && !G.told) setTimeout(() => !G.cast && !G.until && !G.why && tellWho(c, G, '（名前）は、AI が台本を読み終わると出ます。はじめての作品は1〜2分かかります'), 5000);
     const [from, upto] = i < 0 ? [0, G.ts.length] : [G.cuts[i], G.cuts[i + 1]];
@@ -4322,6 +4350,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
   const OFFLINE = /つながりませんでした/;
   // 名前・やさしい英語が出ない理由を、本人が次にどうすればよいか分かる言葉で
   function trouble(why, what) {
+    if (/読み込み直/.test(why)) return why; // パソコン版が新しくなった
     if (/合言葉/.test(why)) return what + 'を出すには合言葉が要ります。ホーム画面で入れてください。';
     if (OFFLINE.test(why)) return 'いまは電波が届いていません。つながりしだい出ます。';
     return 'AI(Gemini)が混み合っています。このまま見ていると、つながりしだい出ます。';
@@ -4357,7 +4386,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const r = await native('cloud', { action: 'yaku', to: 'easy', wait: 60, level: Z.lv, lang: 'en', title: S.title().title || '', before: Z.us.slice(Math.max(0, i * EASY - 4), i * EASY).map((u) => one(u.t)), lines: xs.map((u) => one(u.t)) });
       if (!r || !Array.isArray(r.items)) throw new Error((r && r.error) || '答えが空でした');
       for (const x of r.items) if (xs[x.i] && x.t) Z.at[xs[x.i].i + '|' + xs[x.i].k] = { j: xs[x.i].j, t: String(x.t) };
-      Z.got[i] = true;
+      Z.got[i] = r.no ? 2 : 1; // 2=AI が作れなかった
       Z.fail = 0;
       Z.why = '';
       if (r.items.length) paintEasy(c);
@@ -4365,6 +4394,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       Z.why = String((e && e.message) || e).slice(0, 200);
       Z.fail++;
       Z.wait = now() + Math.min(120000, 8000 * Z.fail);
+      if (stuck(Z, i, e)) [Z.got[i], Z.wait, Z.fail, Z.why] = [2, 0, 0, ''];
       if (Z.fail === 2 && c === cur && c.easy === Z && c.ui) c.ui.toast('やさしい英語を、いまは出せません。' + plain(e).message, 6000);
       if (Z.fail === 5) note('やさしい英語が出ない', { text: String((e && e.message) || e).slice(0, 200) });
     } finally {
@@ -4381,6 +4411,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (n < 0) return '';
     const i = Math.floor(n / EASY);
     if (!Z.got[i]) return 'いま AI(Gemini)が作っています。';
+    if (Z.got[i] === 2) return 'いまの所は、AI(Gemini)が作れませんでした。';
     return Z.us.slice(i * EASY, (i + 1) * EASY).some((u) => Z.at[u.i + '|' + u.k]) ? '' : 'いまの所には、直すほどむずかしいセリフがありません。';
   }
   function paintEasy(c) {
@@ -4550,9 +4581,16 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
         S.rate(rate);
       }
       if (beats % 8 === 0) c.ui.setTitle();
-      if (c.yaku) moreJa(c);
-      if (c.noEn) moreEn(c);
-      if (c.a) extras(c);
+      if (c.empty && (S.tracks() || []).length) {
+        c.loaded = false;
+        load(c);
+      }
+      // 字幕をいったんどけているあいだは、AI に頼まない(1日に使える回数を残しておく)
+      if (!c.ui.now.rest) {
+        if (c.yaku) moreJa(c);
+        if (c.noEn) moreEn(c);
+        if (c.a) extras(c);
+      }
       if (!vid.paused) save(c, false);
     } catch (e) {
       L.why = '見張り: ' + ((e && e.stack) || e);
@@ -4618,7 +4656,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const c = cur;
     const parts = [c && c.a, c && c.b].filter(Boolean).map((x) => x.label);
     let head;
-    if (bad) head = 'サイト側のエラーで止まっています' + (bad.code ? '(' + bad.code + ')' : '') + '。' + (bad.tip || '');
+    if (bad) head = 'サイト側のエラーで止まっています' + (bad.code ? '(' + bad.code + ')' : '') + '。' + (port && port.pc ? 'ページを読み込み直してみてください(F5)。' : bad.tip || '');
     else if (!c) head = '作品を見る画面ではないようです。作品を再生してから押すと、くわしく分かります。';
     else if (!c.ui) head = c.off === 'none' ? 'この動画には字幕がありません。' : c.off ? '字幕の画面は閉じています。「字幕の画面へ」を押すと開きます。' : '再生が始まるのを待っています。';
     else if (parts.length > 1) head = '字幕は2つともそろっています(' + parts.join('・') + ')。';
@@ -4645,6 +4683,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     got(o) {
       if (o.look) look = o.look;
       if (o.prefs) prefs = o.prefs;
+      if (o.picks) picks = o.picks; // パソコンでは、いくつものタブで同時に見られる
     },
     get look() {
       return look;

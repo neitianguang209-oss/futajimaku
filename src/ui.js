@@ -142,6 +142,8 @@
 @media (orientation: portrait) { :host { --fs: min(4.9vw, 2.75vh); } }
 /* 2回押しで拡大しない指定。この箱(shadow)の中には外側の指定が届かないので、全部の部品に付ける */
 * { box-sizing: border-box; touch-action: manipulation; }
+/* パソコンの一覧や設定の右はしに、白い太い棒が出ないように */
+@media (hover: hover) and (pointer: fine) { * { scrollbar-width: thin; scrollbar-color: rgba(128,128,128,.55) transparent; } }
 button { all: unset; box-sizing: border-box; cursor: pointer; touch-action: manipulation; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 svg { display: block; }

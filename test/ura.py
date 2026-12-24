@@ -23,7 +23,7 @@ GO = """window.__done = null; (async () => {
 def main():
     pick = sys.argv[1:]
     body = strip(rd('supabase', 'functions', 'futajimaku', 'index.ts'))
-    b = Browser('--disable-background-timer-throttling', '--disable-renderer-backgrounding')
+    b = Browser('--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding')
     good = ng = 0
     try:
         def page():

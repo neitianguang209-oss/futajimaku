@@ -180,6 +180,9 @@ window.C = (() => {
       L.ai = () => ({ ms: 3000, text: '{"end":1}' });
       eq('直す所が無い', (await L.gate(q())).body, { items: [] });
       eq('2回めは控えから', [(await L.gate(q())).body, L.calls.length], [{ items: [] }, 1]);
+      L.reset({ secret, speed: 60 });
+      L.ai = () => ({ chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] });
+      eq('断られたら、そう返して、くり返し頼まない', [(await L.gate(q())).body, (await L.gate(q())).body, L.calls.length], [{ items: [], no: 1 }, { items: [], no: 1 }, 2]);
     },
 
     async 今日の分を使い切る(eq) {
@@ -308,6 +311,14 @@ window.C = (() => {
       await t('空の本文', '', 400);
       await t('JSON でない', 'abc', 400);
       await t('知らない to', { action: 'yaku', to: 'zzz' }, 400);
+      for (const to of ['bun', 'idiom', 'en']) {
+        const q = { action: 'yaku', to, lang: 'en', title: 'X', line: 'I gave it up.', lines: ['I gave it up.'] };
+        await t(to + ': 合言葉なし', q, 401, { key: '' });
+        await t(to + ': 合言葉ちがい', q, 401, { key: 'chigau-kagi' });
+        await t(to + ': 名前ちがい', { ...q, action: to }, 400);
+      }
+      await t('文のカード: 文が無い', { action: 'yaku', to: 'bun', line: '  ' }, 502);
+      for (const [n, q] of [['熟語さがし: 行が無い', { to: 'idiom' }], ['熟語さがし: 行が配列でない', { to: 'idiom', lines: 'abc' }], ['英語への訳: 行が無い', { to: 'en', lines: [] }]]) eq(n, [(await L.gate({ action: 'yaku', ...q })).body, L.calls.length], [{ items: [] }, 0]);
       await t('知らない action', { action: 'lab' }, 400);
       await t('番号が逆', { ...lines(0, 60), from: 60, upto: 0 }, 502);
       await t('多すぎる行', { ...lines(0, 60), upto: 261 }, 502);
@@ -379,6 +390,11 @@ window.C = (() => {
       const kc = who((x) => big(x.model));
       L.ai = (m) => (big(m) ? block : { ms: 4000, text: ans(0, 60) });
       eq('行: 聞き直しでは、断った AI にはもう頼まない', [count((await app(lines(0, 60))).r), who((x) => big(x.model)) - kc], [60, 0]);
+      // 小さい AI は断り、大きい AI は混んでいるだけ
+      L.reset({ speed: 200 });
+      put();
+      L.ai = (m) => (big(m) ? { status: 503, body: '{}' } : block);
+      eq('行: 大きい AI が混んでいるだけなら、名前なしとは決めない', [(await app(lines(0, 60))).r.error, [...L.cache.keys()].filter((x) => /:0-60:(?!no)/.test(x)).length], ['AI が混み合っています', 0]);
       // 前に出ていた名前は、断られても混んでいても消さない
       for (const [n, f] of [['混んでいる', { status: 503, body: '{}' }], ['断る', block]]) {
         L.reset({ speed: 200 });
@@ -529,6 +545,188 @@ window.C = (() => {
       eq('遅いときは、アプリが待っているうちに、できた分を返す', [d.status, d.body && d.body.items.length > 12, L.now() - t0 < 80_000], [200, true, true]);
     },
 
+    async 文のカード(eq) {
+      const LINE = 'Look, I gave it up years ago. You can’t get away with this.';
+      const q = (o = {}) => ({ action: 'yaku', to: 'bun', wait: 20, lang: 'en', line: LINE, ja: 'とっくにやめた 逃げきれないぞ', title: '渇水', before: ['a1', 'b2', 'c3', 'd4'], after: ['e5', 'f6'], ...o });
+      const part = (t, o = {}) => ({ t, base: 'base of ' + t, mean: t + 'の意味', note: 'ひとこと', ...o });
+      const full = (o = {}) => ({ ja: 'とっくにやめたんだ。逃げきれると思うな。', parts: [part('gave it up'), part('get away with')], gram: 'years ago があるので過去形', ex: { en: 'I gave up smoking.', ja: 'たばこをやめた。' }, ...o });
+      const set = (f, o = {}) => (L.reset({ speed: 60, ...o }), (L.ai = f));
+      const one = async (x, o) => (set(() => ({ ms: 1500, text: typeof x === 'string' ? x : JSON.stringify(x) })), await L.gate(q(o)));
+      const ts = (r) => r.body.parts.map((x) => x.t);
+
+      const a = await one(full());
+      eq('ふつうの答え', [a.status, a.body, L.calls.length], [200, full(), 1]);
+      eq('小さい AI に、場面といっしょに頼む', [big(L.calls[0].model), L.calls[0].text], [false, `作品: 渇水\n前のセリフ:\nb2\nc3\nd4\nこのセリフ: ${LINE}\n日本語の字幕: とっくにやめた 逃げきれないぞ\n次のセリフ: f6`]);
+      eq('2回めは控えから', [(await L.gate(q())).body, L.calls.length, [...L.cache.keys()].map((k) => k.slice(0, 4))], [full(), 1, ['bu1:']]);
+      await L.gate(q({ ja: '' }));
+      eq('日本語の字幕がちがえば、頼み直す', [L.calls.length, L.calls[1].text.includes('日本語の字幕')], [2, false]);
+
+      eq('文に無い表現は捨てる', ts(await one(full({ parts: [part('gave it up'), part('give up'), part('call it a day')] }))), ['gave it up']);
+      eq('単語の途中や、意味の無い物も捨てる', ts(await one(full({ parts: [part('gave it up'), part('ears ago'), part('get a'), part('years', { mean: '' }), part('years ago')] }))), ['gave it up', 'years ago']);
+      eq("大文字小文字・’ と '・はしの句読点がちがっても、文に書いてあるとおりに直す", ts(await one(full({ parts: [part("you can't"), part('…Get away with '), part('look,')] }))), ['You can’t', 'get away with', 'Look']);
+      eq('文の記号は、そのままの字として探す', ts(await one(full({ parts: [part('.*'), part('(up|it)'), part('$5 (or so)')] }), { line: 'It cost $5 (or so) to fix it up.' })), ['$5 (or so)']);
+      eq('重なる物は、先に挙げたほうだけ', ts(await one(full({ parts: [part('gave it up'), part('it up years'), part('gave it up'), part('years ago')] }))), ['gave it up', 'years ago']);
+      eq('4つまで', ts(await one(full({ parts: ['Look', 'gave it up', 'years ago', 'You can’t', 'get away with'].map((t) => part(t)) }))).length, 4);
+      const c = (await one(full({ parts: [part('gave it up', { base: '', note: undefined })], gram: null }))).body;
+      eq('もとの形・ひとこと・つくりが無いとき', [c.parts, c.gram], [[{ t: 'gave it up', base: 'gave it up', mean: 'gave it upの意味', note: '' }], '']);
+      eq('はじめの表現を捨てたら、その例文も出さない', (await one(full({ parts: [part('give up'), part('get away with')] }))).body.ex, null);
+      for (const [n, ex] of [['無い', null], ['訳が無い', { en: 'I gave up.' }], ['同じ文', { en: LINE.toUpperCase(), ja: 'あ' }], ['日本語のまま', { en: '私はやめた', ja: '私はやめた' }], ['文字だけ', 'I gave up.']]) eq('例文が' + n + 'ときは null', (await one(full({ ex }))).body.ex, null);
+      eq('表現が1つも無い文', (await one({ ja: 'ダナはどこ?', parts: [], gram: '', ex: null })).body, { ja: 'ダナはどこ?', parts: [], gram: '', ex: null });
+      for (const parts of ['gave it up', { t: 'gave it up' }, null, [null, 3, 'x', [], { t: {}, mean: 1 }]]) eq('くずれた parts: ' + JSON.stringify(parts), [(await one(full({ parts }))).status, ts(await L.gate(q()))], [200, []]);
+      const long = (await one({ ja: 'あ'.repeat(999), parts: [part('gave it up', { base: 'b'.repeat(999), mean: 'い'.repeat(999), note: 'う'.repeat(999) })], gram: 'え'.repeat(999), ex: { en: 'x'.repeat(999), ja: 'お'.repeat(999) } })).body;
+      eq('長すぎる答えは切る', [long.ja, long.parts[0].base, long.parts[0].mean, long.parts[0].note, long.gram, long.ex.en, long.ex.ja].map((x) => x.length), [300, 60, 40, 80, 100, 160, 120]);
+
+      for (const [n, t] of [['JSON でない', 'すみません、分かりません。'], ['途中で切れた', JSON.stringify(full()).slice(0, 120)], ['訳が無い', JSON.stringify(full({ ja: '' }))]]) {
+        set((m, x, nth, all) => ({ ms: 1500, text: all === 1 ? t : JSON.stringify(full()) }));
+        eq(n + '答えは使わず、もう1つの AI に頼む', [(await L.gate(q())).body, L.calls.map((x) => x.model.slice(7))], [full(), ['3.5-flash-lite', '3.1-flash-lite']]);
+      }
+      eq('かこみの印つき', (await one('```json\n[' + JSON.stringify(full(), null, 2) + ']\n```')).body, full());
+      set(() => ({ ms: 3000, text: JSON.stringify(full()) }));
+      await L.gate(q());
+      eq('3秒かかるだけなら、二重に頼まない', L.calls.length, 1);
+
+      set(() => ({ chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] }));
+      const no = await L.gate(q());
+      eq('2つとも断ったら、そう伝える(大きい AI には頼まない)', [no.status, no.body, L.calls.length, who((x) => big(x.model))], [502, { error: 'このセリフは、AI(Gemini)が説明できませんでした' }, 2, 0]);
+      eq('断られた文は、くり返し頼まない', [(await L.gate(q())).body, L.calls.length], [{ error: 'このセリフは、AI(Gemini)が説明できませんでした' }, 2]);
+      const ck = [...L.cache.keys()].find((k) => k.startsWith('bu1:'));
+      L.cache.set(ck, { ...L.cache.get(ck), until: L.now() - 1 });
+      L.ai = () => ({ ms: 1500, text: JSON.stringify(full()) });
+      eq('3日たったら、もう一度ためす', (await L.gate(q())).body, full());
+      set((m, x, nth, all) => (all === 1 ? { chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] } : { ms: 1500, text: JSON.stringify(full()) }));
+      eq('1つだけが断ったら、もう1つの答えを使う', [(await L.gate(q())).body, L.calls.length], [full(), 2]);
+      set(() => ({ status: 503, body: '{}' }));
+      const hot = await L.gate(q());
+      eq('混んでいるとき', [hot.status, hot.body, L.cache.size], [502, { error: 'AI が混み合っています' }, 0]);
+      set((m) => (big(m) ? { ms: 1500, text: JSON.stringify(full()) } : { status: 503, body: '{}' }));
+      eq('小さい AI がだめなら、大きい AI に1回だけ頼む', [(await L.gate(q())).body, who((x) => big(x.model))], [full(), 1]);
+      set(() => ({ chunks: [], hang: true }), { speed: 30 });
+      const mute = await L.gate(q(), { quit: 20_000 });
+      eq('だれも答えないときも、アプリが待っているうちに返す', [mute.status, mute.body && mute.body.error, mute.took < 18.5], [502, 'いまは AI につながりません', true]);
+
+      set(() => ({ ms: 1000, text: JSON.stringify(full()) }));
+      await L.gate(q({ line: 'word '.repeat(50_000), ja: 'あ'.repeat(50_000), title: 'い'.repeat(9999), before: Array(999).fill('x'.repeat(9999)), after: Array(999).fill('y'.repeat(9999)) }));
+      eq('長すぎる頼みは、切ってから AI に渡す', L.calls[0].text.length < 2100, true);
+    },
+
+    async 熟語さがし(eq) {
+      const S = ['I gave it up.', 'Where is Dana?', 'Let’s call it a day, and don’t put up with him.', 'Good morning.', 'Fair enough.'];
+      const q = (o = {}) => ({ action: 'yaku', to: 'idiom', wait: 60, lang: 'en', title: '渇水', before: ['a', 'b', 'c', 'd', 'e'], lines: S, ...o });
+      const row = (i, t, base, mean, o = {}) => ({ i, t, base, mean, ...o });
+      const GOOD = [row(0, 'gave it up', 'give up', 'あきらめた'), row(2, 'call it a day', 'call it a day', '切り上げる'), row(2, 'put up with', 'put up with', 'がまんする'), row(4, 'Fair enough', 'fair enough', 'それもそうだ')];
+      const text = (xs) => xs.map((x) => JSON.stringify(x)).join('\n') + '\n{"end":1}';
+      const set = (f, o = {}) => (L.reset({ speed: 100, ...o }), (L.ai = f));
+      const one = async (t, o) => (set(() => ({ ms: 2000, text: typeof t === 'string' ? t : text(t) })), await L.gate(q(o)));
+      const ts = (r) => r.body.items.map((x) => x.i + x.t);
+
+      const a = await one(GOOD);
+      eq('ふつうの答え', [a.status, a.body, L.calls.length], [200, { items: GOOD }, 1]);
+      eq('番号つきで、前の流れといっしょに頼む', L.calls[0].text, `作品: 渇水\n=== ここまでの流れ(選ばない) ===\nb\nc\nd\ne\n=== セリフ ===\n${S.map((x, i) => i + ': ' + x).join('\n')}`);
+      eq('2回めは控えから', [(await L.gate(q({ before: [] }))).body, L.calls.length, [...L.cache.keys()].map((k) => k.slice(0, 4))], [{ items: GOOD }, 1, ['id1:']]);
+      eq('熟語が無い所', (await one([])).body, { items: [] });
+      eq('それも控える', [(await L.gate(q())).body, L.calls.length], [{ items: [] }, 1]);
+
+      eq('その行に無い物は捨てる(ほかの行にはあっても)', ts(await one([GOOD[0], row(1, 'gave it up', 'x', 'y'), row(2, 'call it day', 'x', 'y'), row(3, 'good m', 'x', 'y')])), ['0gave it up']);
+      eq('1語の単語と、長い文の丸ごとは捨てる', ts(await one([row(3, 'morning', 'x', 'y'), row(1, 'Dana?', 'x', 'y'), row(4, 'Fair …', 'x', 'y'), row(2, S[2], 'x', 'y'), GOOD[0]])), ['0gave it up']);
+      eq('1行に2つまで・重ならない・行の順に並べる', ts(await one([GOOD[3], row(2, 'Let’s call it', 'x', 'y'), GOOD[1], GOOD[2], row(2, 'with him', 'x', 'y'), GOOD[0]])), ['0gave it up', '2Let’s call it', '2put up with', '4Fair enough']);
+      eq('文に書いてあるとおりの字で返す', ts(await one([row(4, 'fair enough.', 'x', 'y'), row(2, "don't put up with", 'x', 'y')])), ['2don’t put up with', '4Fair enough']);
+      eq('意味が無い物・番号が変な物は捨てる', ts(await one([row(0, 'gave it up', 'give up', ''), row(9, 'gave it up', 'x', 'y'), row(null, 'gave it up', 'x', 'y'), row(-1, 'gave it up', 'x', 'y'), GOOD[3]])), ['4Fair enough']);
+      eq('もとの形が無ければ、出てくる形を入れる・ほかの欄は返さない', (await one([row(0, 'gave it up', '', 'あきらめた', { note: 'x', z: 1 })])).body.items, [row(0, 'gave it up', 'gave it up', 'あきらめた')]);
+      const long = (await one([row(0, 'gave it up', 'b'.repeat(999), 'い'.repeat(999))])).body.items[0];
+      eq('長すぎる答えは切る', [long.base.length, long.mean.length], [60, 40]);
+
+      for (const [n, t] of [
+        ['1行の配列', '[' + GOOD.map((x) => JSON.stringify(x)).join(',') + ',{"end":1}]'],
+        ['字下げした配列', JSON.stringify([...GOOD, { end: 1 }], null, 2)],
+        ['番号が文字', text(GOOD.map((x) => ({ ...x, i: String(x.i) })))],
+        ['かこみの印つき', '```json\n' + text(GOOD) + '\n```'],
+      ]) eq(n + 'も読める', (await one(t)).body.items, GOOD);
+      for (const [n, t] of [['途中で切れた', text(GOOD).slice(0, 90)], ['終わりの印が無い', JSON.stringify(GOOD[0])], ['読めない', '{"i":0,"t":"gave it up"base}\n{"end":1}'], ['JSON でない', 'すみません、できません。']]) {
+        set((m, x, nth, all) => ({ ms: 2000, text: all === 1 ? t : text(GOOD) }));
+        eq(n + '答えは使わず、もう一度頼む', [(await L.gate(q())).body.items, L.calls.length], [GOOD, 2]);
+      }
+
+      set(() => ({ chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] }));
+      const no = await L.gate(q());
+      eq('断られたとき', [no.status, no.body, (await L.gate(q())).body, L.calls.length, who((x) => big(x.model))], [200, { items: [], no: 1 }, { items: [], no: 1 }, 2, 0]);
+      set(() => ({ status: 503, body: '{}' }));
+      const hot = await L.gate(q());
+      eq('混んでいるとき', [hot.status, hot.body, L.cache.size, who((x) => big(x.model))], [502, { error: 'AI が混み合っています' }, 0, 0]);
+      set((m, x) => ({ ms: 2000, text: text(x.text.split('セリフ ===\n')[1].split('\n').map((_, i) => row(i, 'gave it up', 'give up', 'y'))) }));
+      const many = await L.gate(q({ lines: Array(300).fill('I gave it up. ' + 'x'.repeat(5000)), title: 'い'.repeat(9999), before: Array(99).fill('x'.repeat(9999)) }));
+      eq('多すぎる・長すぎる頼みは、切ってから AI に渡す', [many.body.items.length, L.calls[0].text.length < 18_500], [40, true]);
+    },
+
+    async 英語への訳(eq) {
+      const S = ['おい、待てよ。', '先輩、おはようございます。', 'もう帰る。', 'いただきます。'];
+      const q = (o = {}) => ({ action: 'yaku', to: 'en', lang: 'ja', title: '渇水', level: 0, before: ['まえ'], lines: S, ...o });
+      const asked = (c) => c.text.split('セリフ ===\n')[1].split('\n').map((x) => +/^\d+/.exec(x)[0]);
+      const out = (xs) => xs.map((i) => JSON.stringify({ i, t: 'Line ' + i })).join('\n');
+      const ok = (m, c) => ({ ms: 1500, text: out(asked(c)) });
+      const set = (f, o = {}) => (L.reset({ speed: 60, ...o }), (L.ai = f));
+      const all = S.map((_, i) => ({ i, t: 'Line ' + i }));
+
+      set(ok);
+      const a = await L.gate(q());
+      eq('ふつうの答え', [a.status, a.body, L.calls.length], [200, { items: all }, 1]);
+      eq('英語の字幕を作る人として頼む', [L.calls[0].sys.includes('英語字幕'), L.calls[0].rule.includes('読む人の力'), L.calls[0].text], [true, false, `動画: 渇水\n=== ここまでの流れ(訳さない) ===\nまえ\n=== 訳してほしいセリフ ===\n${S.map((x, i) => i + ': ' + x).join('\n')}`]);
+      eq('2回めは控えから', [(await L.gate(q())).body, L.calls.length], [{ items: all }, 1]);
+      await L.gate(q({ level: 1 }));
+      await L.gate(q({ level: 2 }));
+      eq('やさしさごとに、頼み方と控えを分ける', [L.calls.length, L.calls[1].rule.includes('B1'), L.calls[2].rule.includes('A2'), [...L.cache.keys()].map((k) => k.slice(0, 6)).sort()], [3, true, true, ['en1:0:', 'en1:1:', 'en1:2:']]);
+      await L.gate(q({ level: 9 }));
+      await L.gate(q({ level: 'x' }));
+      eq('知らないやさしさは、ふつうと同じ', L.calls.length, 3);
+      set((m, c) => ({ ms: 1500, text: c.sys.includes('英語字幕') ? out(asked(c)) : asked(c).map((i) => JSON.stringify({ i, ja: '訳' + i })).join('\n') }));
+      await L.gate(q());
+      eq('日本語への訳とは、控えも答えの形も混ざらない', (await L.gate({ ...q(), to: undefined })).body, { items: S.map((_, i) => ({ i, ja: '訳' + i })) });
+
+      // 日本語のまま返した行・ちがう名前の欄に入れた行は、訳せていない。そこだけ頼み直す
+      set((m, c, nth, n) => ({ ms: 1500, text: n > 1 ? out(asked(c)) : ['{"i":0,"t":"Line 0"}', '{"i":1,"t":"Morning, 先輩."}', '{"i":2,"ja":"I’m going home."}', '{"i":3,"t":"Line 3"}', '{"i":77,"t":"x"}', '{"i":null,"t":"x"}'].join('\n') }));
+      const b = await L.gate(q());
+      eq('くずれた行だけを、頼み直す', [b.body.items.sort((x, y) => x.i - y.i), asked(L.calls[1])], [all, [1, 2]]);
+      set((m, c, nth, n) => ({ ms: 1500, text: n > 1 ? out(asked(c)) : 'すみません、できません。' }));
+      eq('読めない答えのときは、次の AI に頼む', [(await L.gate(q())).body.items.length, L.calls.length], [4, 2]);
+      set((m, c, nth, n) => ({ ms: 1500, text: n > 1 ? out(asked(c)) : out([0, 1]) + '\n{"i":2,"t":"Li' }));
+      eq('途中で切れたら、残りだけを頼む', [(await L.gate(q())).body.items.length, asked(L.calls[1])], [4, [2, 3]]);
+
+      // 断られた行は飛ばす
+      const T = Array.from({ length: 40 }, (_, i) => 'せりふ' + i);
+      set((m, c) => {
+        const xs = asked(c);
+        const at = xs.indexOf(7);
+        return at < 0 ? { ms: 1500, text: out(xs) } : { chunks: [{ after: 900, text: out(xs.slice(0, at)) + '\n{"i":7,"t":"' }, { after: 100, text: '', fin: 'SAFETY' }] };
+      });
+      const none = (r) => T.map((_, i) => i).filter((i) => !r.body.items.some((x) => x.i === i));
+      eq('途中で断られたら、その行だけを飛ばす', [none(await L.gate(q({ lines: T }))), L.calls.length, who((c) => big(c.model))], [[7], 2, 0]);
+      eq('飛ばした行があっても、控えから出す', [none(await L.gate(q({ lines: T }))), L.calls.length], [[7], 2]);
+      set(() => ({ chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] }));
+      const no = await L.gate(q());
+      const k = L.calls.length;
+      eq('全部断られたら、そう返して、くり返し頼まない', [no.status, no.body, (await L.gate(q())).body, L.calls.length - k], [200, { items: [], no: 1 }, { items: [], no: 1 }, 0]);
+      set(() => ({ status: 503, body: '{}' }));
+      const hot = await L.gate(q());
+      eq('混んでいるとき', [hot.status, hot.body, L.cache.size], [503, { error: 'AI が混み合っています' }, 0]);
+      set((m, c) => ({ chunks: asked(c).map((i, n) => ({ after: 4000, text: out([i]) + '\n', ...(n === asked(c).length - 1 ? { fin: 'STOP' } : {}) })) }));
+      const slow = await L.gate(q({ lines: T }));
+      eq('遅いときは、アプリが待っているうちに、できた分を返す', [slow.status, slow.body.items.length > 12, slow.body.items.length < 40, slow.took < 80], [200, true, true, true]);
+      set(ok);
+      eq('できた文から順に受け取る頼み方', (await L.gate(q({ stream: 1 }))).body.trim().split(/\n+/).map((x) => JSON.parse(x)), [...all, { done: true }]);
+      set(ok);
+      eq('80行まで', [(await L.gate(q({ lines: Array(300).fill('あ'.repeat(5000)) }))).body.items.length, L.calls[0].text.length < 33_000], [80, true]);
+    },
+
+    async 記録にセリフを残さない(eq) {
+      const q = { lang: 'en', title: 'HIMITSU title', line: 'HIMITSU line.', ja: 'ひみつ', before: ['HIMITSU before'], after: ['HIMITSU after'], lines: ['HIMITSU one.', 'HIMITSU two.'] };
+      for (const [n, ai] of [['読めない答え', () => ({ ms: 900, text: 'HIMITSU ひみつ' })], ['途中で切れた答え', () => ({ chunks: [{ after: 900, text: '{"i":0,"t":"HIMITSU ひみつ' }] })], ['混雑', () => ({ status: 503, body: '{"error":"HIMITSU ひみつ"}' })]]) {
+        L.reset({ speed: 200, ai });
+        L.ai = ai;
+        for (const to of ['bun', 'idiom', 'en']) await L.gate({ action: 'yaku', to, ...q });
+        const say = L.log.filter((x) => x[0] === 'console').map((x) => x[3]);
+        eq(n + 'でも、記録に残るのは AI の名前と理由だけ', [say.length >= 2, say.filter((x) => /HIMITSU|ひみつ/.test(x))], [true, []]);
+      }
+    },
+
     async 前からある訳と意味(eq) {
       const S = ['Hello there.', 'We need to go now.', 'Where is Dana?'];
       L.reset({ speed: 60 });
@@ -542,6 +740,9 @@ window.C = (() => {
       eq('言葉の意味', (await L.gate(e)).body, { word: 'go', mean: '行く', note: 'ひとこと' });
       await L.gate(e);
       eq('意味の2回めは控えから', L.calls.length, 2);
+      L.reset({ speed: 60 });
+      L.ai = () => ({ chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] });
+      eq('意味を断られたら、そう伝えて、くり返し頼まない', [(await L.gate(e)).body, (await L.gate(e)).body, L.calls.length], [{ error: 'このセリフは、AI(Gemini)が説明できませんでした' }, { error: 'このセリフは、AI(Gemini)が説明できませんでした' }, 2]);
       L.reset({ speed: 60 });
       L.ai = () => ({ status: 503, body: '{}' });
       eq('混んでいるとき', [(await L.gate(y)).body.error, (await L.gate(e)).body.error, L.cache.size], ['AI が混み合っています', 'AI が混み合っています', 0]);

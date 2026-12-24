@@ -69,7 +69,7 @@ h2 .pill { margin-left: auto; }
 .note { padding: 14px 16px; font-size: 14px; color: var(--ink2); }
 .note b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
 .btn { min-height: 46px; padding: 0 18px; border-radius: 12px; background: var(--track); font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.btn.main { background: var(--accent); color: var(--card); }
+.btn.main { background: var(--accent); color: var(--card); margin: 0; }
 .btn.small { min-height: 40px; font-size: 13.5px; padding: 0 13px; }
 .note .btn { margin-top: 11px; }
 
@@ -104,6 +104,16 @@ h2 .pill { margin-left: auto; }
 .word .src svg { color: var(--accent); }
 .mask .word:not(.open) .ja { filter: blur(6px); opacity: .55; user-select: none; -webkit-user-select: none; }
 .more { width: 100%; min-height: 48px; text-align: center; font-weight: 700; color: var(--ink2); }
+
+/* パソコン。幅があるときは、続きからと保存した表現を横に並べる */
+.note .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.note .how { margin-top: 4px; }
+a.btn { text-decoration: none; }
+@media (min-width: 1000px) {
+  :root[data-pc] #app { max-width: 1080px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-items: start; }
+  :root[data-pc] #app > * { grid-column: 1 / -1; min-width: 0; }
+  :root[data-pc] #app > .half:not(:empty), :root[data-pc] #app > .half:not(:empty) + section { grid-column: auto; }
+}
 
 /* 設定 */
 .sheet { position: fixed; inset: 0; background: var(--bg); z-index: 20; overflow: auto; overscroll-behavior: contain; animation: up .18s ease; }

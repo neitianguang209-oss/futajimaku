@@ -27,6 +27,7 @@
     let lastAt = 0;
     let watched = null; // 見張っている、元の字幕の箱
     let asked = new Set();
+    const bare = new Set(); // 字幕が1つも無いと分かった作品
     let gone = 0;
 
     const lang0 = (l) => (l || '').toLowerCase().split('-')[0];
@@ -71,6 +72,8 @@
       // 広告が埋めこまれていると、動画の長さは本編より長い
       const v = vs.filter((x) => x.duration >= 300 || x.duration === Infinity).sort((a, b) => b.duration - a.duration)[0];
       if (!v) return null;
+      // パソコンでは、ふつうの買い物のページも通る。商品の動画を作品とまちがえないように、プレーヤーの部品があるときだけ
+      if (!all.length && !q('[class*="' + SDK + '"],[id^="' + SDK + '"]')) return null;
       const r = all.find((x) => x.id === urlId()) || all.filter((x) => x.len && v.duration * 1000 > x.len && v.duration * 1000 - x.len < 1500000)[0] || (now && now.r) || all[0] || null;
       return { v, r };
     }
@@ -213,7 +216,9 @@
       now.r = f.r || now.r;
       if (now.r && !now.r.list.length && !asked.has(key)) {
         asked.add(key);
-        L.later('again', 15000, key).catch((e) => (L.why = String(e.message)));
+        const id = key;
+        // 頼み直して、返事が来たのに少し待っても一覧が空なら、字幕の無い作品
+        L.later('again', 15000, id).then(() => setTimeout(() => bare.add(id), 3000), (e) => (L.why = String(e.message)));
       }
       if (now.r && !sure && !near(f.v, now.r)) {
         // こちらで選んだ言葉と違っても、サイトが出している字幕は読んでおく(ずれは、その文から割り出す)
@@ -354,7 +359,7 @@
       },
       tracks() {
         const r = now && now.r;
-        if (!r || !r.list.length) return null;
+        if (!r || !r.list.length) return r && bare.has(now.key) ? [] : null;
         const names = {};
         return r.list.map((t) => {
           let label = (t.label || root.FutaUI.names.long(t.lang)) + (t.cc && !/CC|SDH/.test(t.label) ? '[CC]' : '');

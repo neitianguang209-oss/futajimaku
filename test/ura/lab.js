@@ -99,7 +99,7 @@ window.LAB = (() => {
       const m = /models\/([^:]+):/.exec(u);
       if (!m) throw new Error('知らない住所 ' + u);
       const body = JSON.parse(o.body);
-      const c = { t: L.sec(), w: W.name, model: m[1], think: body.generationConfig.thinkingConfig && body.generationConfig.thinkingConfig.thinkingLevel, sys: body.systemInstruction.parts[0].text.slice(0, 40), text: body.contents[0].parts[0].text, size: o.body.length, end: null };
+      const c = { t: L.sec(), w: W.name, model: m[1], think: body.generationConfig.thinkingConfig && body.generationConfig.thinkingConfig.thinkingLevel, sys: body.systemInstruction.parts[0].text.slice(0, 40), rule: body.systemInstruction.parts[0].text, text: body.contents[0].parts[0].text, size: o.body.length, end: null };
       L.calls.push(c);
       const n = L.calls.filter((x) => x.model === c.model).length;
       const r = await L.ai(m[1], c, n, L.calls.length);

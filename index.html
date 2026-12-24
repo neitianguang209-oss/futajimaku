@@ -96,7 +96,7 @@ h2 .pill { margin-left: auto; }
 .note { padding: 14px 16px; font-size: 14px; color: var(--ink2); }
 .note b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 2px; }
 .btn { min-height: 46px; padding: 0 18px; border-radius: 12px; background: var(--track); font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
-.btn.main { background: var(--accent); color: var(--card); }
+.btn.main { background: var(--accent); color: var(--card); margin: 0; }
 .btn.small { min-height: 40px; font-size: 13.5px; padding: 0 13px; }
 .note .btn { margin-top: 11px; }
 
@@ -131,6 +131,16 @@ h2 .pill { margin-left: auto; }
 .word .src svg { color: var(--accent); }
 .mask .word:not(.open) .ja { filter: blur(6px); opacity: .55; user-select: none; -webkit-user-select: none; }
 .more { width: 100%; min-height: 48px; text-align: center; font-weight: 700; color: var(--ink2); }
+
+/* パソコン。幅があるときは、続きからと保存した表現を横に並べる */
+.note .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.note .how { margin-top: 4px; }
+a.btn { text-decoration: none; }
+@media (min-width: 1000px) {
+  :root[data-pc] #app { max-width: 1080px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; align-items: start; }
+  :root[data-pc] #app > * { grid-column: 1 / -1; min-width: 0; }
+  :root[data-pc] #app > .half:not(:empty), :root[data-pc] #app > .half:not(:empty) + section { grid-column: auto; }
+}
 
 /* 設定 */
 .sheet { position: fixed; inset: 0; background: var(--bg); z-index: 20; overflow: auto; overscroll-behavior: contain; animation: up .18s ease; }
@@ -397,7 +407,7 @@ h2 .pill { margin-left: auto; }
 <main id="app"></main>
 <script>
 // ホーム: サービスを選ぶ・探す・続きから見る・保存した表現を見返す。
-// 専用アプリの中でも、ふつうのブラウザでも同じページ(ブラウザでは、保存した表現だけが使える)。
+// 専用アプリの中でも、パソコン版(Chrome の拡張機能)でも、ふつうのブラウザでも同じページ(ブラウザでは、保存した表現だけが使える)。
 (function () {
   'use strict';
   const SB = 'https://gzayrjlhruhvklsidraw.supabase.co';
@@ -406,6 +416,11 @@ h2 .pill { margin-left: auto; }
   const NAMES = { youtube: 'YouTube', netflix: 'Netflix', prime: 'プライム' };
   const port = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome;
   const native = (name, body) => (port ? port.postMessage({ name, body: body || null }) : Promise.reject(new Error('専用アプリの中で使えます')));
+  const pc = !!(port && port.pc); // パソコン版が入っているブラウザ(受け口は pc/home-page.js)
+  // まだ入っていないパソコン(iPad は、パソコンの Mac と名乗る)
+  const desk = !port && !/iPhone|iPad|Android|Mobile/.test(navigator.userAgent) && !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  if (pc || desk) document.documentElement.dataset.pc = '';
+  const YT = pc || desk ? 'https://www.youtube.com/' : 'https://m.youtube.com/';
 
   const store = {
     get(k, d) {
@@ -522,7 +537,7 @@ h2 .pill { margin-left: auto; }
   /* ---------- 開く ---------- */
 
   const FIND = {
-    youtube: (q) => 'https://m.youtube.com/results?search_query=' + q,
+    youtube: (q) => YT + 'results?search_query=' + q,
     netflix: (q) => 'https://www.netflix.com/search?q=' + q,
     prime: (q) => (info && info.primeOther ? 'https://www.primevideo.com/search/?phrase=' + q : 'https://www.amazon.co.jp/s?i=instant-video&k=' + q),
   };
@@ -533,7 +548,7 @@ h2 .pill { margin-left: auto; }
   }
   function sceneUrl(x, t) {
     const s = Math.max(0, Math.floor(t || 0));
-    if (x.service === 'youtube') return 'https://m.youtube.com/watch?v=' + encodeURIComponent(x.video) + (s > 5 ? '&t=' + s + 's' : '');
+    if (x.service === 'youtube') return YT + 'watch?v=' + encodeURIComponent(x.video) + (s > 5 ? '&t=' + s + 's' : '');
     if (x.service === 'netflix') return 'https://www.netflix.com/watch/' + encodeURIComponent(x.video) + (s ? '?t=' + s : '');
     const u = new URL(x.url);
     u.searchParams.set('autoplay', '1');
@@ -560,22 +575,55 @@ h2 .pill { margin-left: auto; }
   } }, icon('search', 20), q, clear);
   const sites = h('div', { class: 'sites' });
   const clip = h('div');
-  const cont = h('section');
+  const setup = h('section');
+  const cont = h('section', { class: 'half' });
   const list = h('section');
-  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, cont, list);
+  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, setup, cont, list);
 
   function paintSites() {
     const s = q.value.trim();
     clear.style.visibility = q.value ? '' : 'hidden';
     sites.replaceChildren(
       ...Object.keys(NAMES).map((k) =>
-        h('button', { class: 'site ' + k, type: 'button', 'aria-label': NAMES[k] + (s ? 'で探す' : 'を開く'), onclick: () => go(k, s ? FIND[k](encodeURIComponent(s)) : port ? null : { youtube: 'https://m.youtube.com/', netflix: 'https://www.netflix.com/browse', prime: 'https://www.amazon.co.jp/gp/video/storefront' }[k]) },
+        h('button', { class: 'site ' + k, type: 'button', 'aria-label': NAMES[k] + (s ? 'で探す' : 'を開く'), onclick: () => go(k, s ? FIND[k](encodeURIComponent(s)) : port ? null : { youtube: YT, netflix: 'https://www.netflix.com/browse', prime: 'https://www.amazon.co.jp/gp/video/storefront' }[k]) },
           h('span', { class: 'tile' }, k === 'youtube' ? icon('play', 24) : k === 'netflix' ? 'N' : 'P'),
           h('span', null, NAMES[k], h('small', null, s ? 'で探す' : '開く'))),
       ),
     );
     clip.replaceChildren(info && info.clip && !s ? h('button', { class: 'clip', type: 'button', onclick: () => native('clip').then((ok) => ok || toast('コピーした中に、開ける動画のリンクがありません'), say) }, icon('link', 18), 'コピーした動画のリンクを開く') : '');
   }
+
+  /* ---------- パソコン ---------- */
+
+  const zip = (label) => h('a', { class: 'btn main', href: 'pc.zip', download: 'futajimaku-pc.zip' }, label);
+  const copy = (text) => h('button', { class: 'btn small', type: 'button', onclick: () => navigator.clipboard.writeText(text).then(() => toast('コピーしました'), say) }, '「' + text + '」をコピー');
+  const SETUP = [
+    ['1. ファイルを保存して、開いておく', 'zip を右クリックして「すべて展開」。できたフォルダは、消えない所(ドキュメントなど)に置きます。ふたじまくを作ったパソコンでは、保存しなくてかまいません。'],
+    ['2. Chrome で拡張機能の画面を開く', '上の住所の欄に chrome://extensions と入れます。'],
+    ['3. 右上の「デベロッパー モード」を入れる', 'このあとも、入れたままにします(切ると、ふたじまくも止まります)。'],
+    ['4.「パッケージ化されていない拡張機能を読み込む」を押して、フォルダを選ぶ', '展開してできたフォルダを選びます(ふたじまくを作ったパソコンでは、futajimaku フォルダの中の pc)。終わると、このページがひとりでに開きます。'],
+  ];
+  // 入れたあとの入れ替え。手元のフォルダが新しくなれば、拡張機能は自分で読み直す
+  const RENEW = '新しい zip を保存して展開し、中身を、前に選んだフォルダに上書きしてから「新しい中身を確かめる」を押します。';
+  let old = false; // 配っている版のほうが新しいか
+  const flat = (v) => v.split('.').map((x) => x.padStart(4, '0')).join('');
+  async function checkOld() {
+    const r = await fetch('pc/manifest.json', { cache: 'no-store' });
+    old = r.ok && flat((await r.json()).version) > info.ver;
+    paintSetup();
+    return old;
+  }
+  function paintSetup() {
+    setup.replaceChildren();
+    if (desk) setup.append(h('h2', null, 'パソコンで使う'), h('div', { class: 'card note' }, h('b', null, 'Chrome に入れると、いつもの Netflix・プライム・YouTube に字幕が2つ出ます'), lines(SETUP), h('div', { class: 'row' }, zip('ファイルを保存'), copy('chrome://extensions'))));
+    else if (old) setup.append(h('div', { class: 'card note' }, h('b', null, 'パソコン版の新しい版があります'), RENEW, h('div', { class: 'row' }, zip('ファイルを保存'), renew())));
+  }
+  const renew = () =>
+    h('button', { class: 'btn small', type: 'button', onclick: () => native('update').then(async (r) => {
+      if (!r.changed && pc && (await checkOld().catch(() => false))) return toast('手元のフォルダは、まだ古いままです');
+      toast(r.changed ? '新しくしました' : 'いちばん新しい中身です');
+      if (r.changed) setTimeout(() => native('reload').catch(() => {}), 700);
+    }, say) }, '新しい中身を確かめる');
 
   const time = (x) => (typeof x.at === 'number' ? x.at * 1000 : Date.parse(x.updated_at) || 0);
   function watching() {
@@ -714,6 +762,7 @@ h2 .pill { margin-left: auto; }
   }
   function paint() {
     paintSites();
+    paintSetup();
     paintWatch();
     paintWords();
   }
@@ -737,7 +786,8 @@ h2 .pill { margin-left: auto; }
   const light = () => (info && info.look ? info.look.replace('auto', '') : store.get('light', ''));
   function pickLight(v) {
     window.futaLight(v);
-    if (!info || !info.look) return store.set('light', v);
+    if (pc || !info || !info.look) store.set('light', v);
+    if (!info || !info.look) return;
     info.look = v || 'auto';
     native('look', { style: info.look }).catch(say);
   }
@@ -756,8 +806,11 @@ h2 .pill { margin-left: auto; }
     for (const [v, label] of xs) row.append(h('button', { class: 'btn small' + (v === now ? ' on' : ''), type: 'button', onclick: (e) => ([...row.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)), pick(v)) }, label));
     return row;
   }
+  // [見出し, 説明, パソコンでの見出し, パソコンでの説明]。空の所は、iPhone と同じか、出さない
   const HOW = [
-    ['作品を開くだけ', 'いつもどおり作品を選んで再生すると、英語と日本語の字幕が2つ出る画面に自動で変わります。'],
+    ['作品を開くだけ', 'いつもどおり作品を選んで再生すると、英語と日本語の字幕が2つ出る画面に自動で変わります。', '', 'いつもの Chrome で作品を選んで再生すると、英語と日本語の字幕が2つ出る画面に自動で変わります。このページから開かなくてもかまいません。'],
+    ['', '', '画面いっぱいにする', '右下の全画面のボタンか、キーボードの F を押します。F か Esc で戻ります。'],
+    ['', '', 'キーボード', 'スペース=止める・流す、← →=10秒、A と D(↑ ↓)=前の文・次の文、S=もう一度、W=その文だけゆっくり、E=文の説明、J=日本語を隠す・出す、L=字幕の一覧。'],
     ['左の「もう一度」', '1回押すと今の文の頭から。続けて2回押すと1つ前の文。長押しで、やめるまでくり返し。'],
     ['左の「ゆっくり」', 'その文だけを頭からゆっくり流します。終わると、もとの速さに戻ります。'],
     ['右の「調べる」「次へ」', '「調べる」は動画を止めて、その文の意味・熟語・文のつくり・例文を出します。「次へ」は次の文へ。'],
@@ -768,44 +821,50 @@ h2 .pill { margin-left: auto; }
     ['日本のアニメ', '英語の字幕が無い日本の作品は、日本語の字幕から AI が英語を作って、2つならべます。'],
     ['字幕の左の（名前）', 'だれのセリフかを出します。名前を押すと、どんな人かが出ます。上の人の絵を押すと、ここまでに出た人の一覧です。AI が台本を読んで当てるので、はじめての作品では出るまで1〜2分かかり、まちがうこともあります(YouTube では、字幕に書いてあるときだけ)。'],
     ['英語のむずかしさ', '動画の画面の「設定」で、英語の字幕を「高校くらい」「中学くらい」のやさしい言い方に変えられます。「元」を押すと、もとのセリフが出ます。'],
-    ['画面を2回押す', '左は10秒戻る、右は10秒進む。続けて押すと、もう10秒ずつ。まん中は止める・流す。'],
-    ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。'],
+    ['画面を2回押す', '左は10秒戻る、右は10秒進む。続けて押すと、もう10秒ずつ。まん中は止める・流す。', '動画をクリック', '1回で止める・流す。2回で画面いっぱい。'],
+    ['字幕が出ないとき', '下(横向きでは左)の帯の「しらべる」を押すと、直すための記録が残ります。', '', '作品のページを読み込み直してみてください(F5)。それでもだめなら、作品のページを開いたまま、この下の「しらべる」を押すと、直すための記録が残ります。'],
   ];
   const INSTALL = [
     ['1. パソコンに Sideloadly を入れる', 'すでに「ひきがたり」を入れたパソコンなら、もう入っています。'],
     ['2. アプリのファイルを取る', 'パソコンで下のボタンを押して保存します。'],
     ['3. iPhone・iPad をつないで入れる', 'Sideloadly にファイルを落として、いつもの Apple ID で「Start」。入れてから7日で使えなくなるので、その前に1回、iPhone・iPad をパソコンにケーブルでつなぎます(Sideloadly が動いていれば、自動で入れ直されます)。'],
   ];
-  const lines = (xs) => h('ul', { class: 'how' }, xs.map(([a, b]) => h('li', null, h('b', null, a), b)));
+  function lines(xs) {
+    return h('ul', { class: 'how' }, xs.map(([a, b, a2, b2]) => (pc ? [a2 || a, b2 || b] : [a, b])).filter((x) => x[0]).map(([a, b]) => h('li', null, h('b', null, a), b)));
+  }
 
   function openSheet() {
     closeSheet();
     const logs = (info && info.logs) || [];
-    const ver = h('p', null, info ? 'アプリ ' + info.app + '・中身 ' + info.ver : 'ブラウザで開いています');
+    const ver = h('p', null, info ? (pc ? 'パソコン版 ' : 'アプリ ' + info.app + '・中身 ') + info.ver : 'ブラウザで開いています');
     sheet = h('div', { class: 'sheet' }, h('div', { class: 'main' },
       h('header', { class: 'top' }, h('h1', null, '設定と使い方'), ib('close', '閉じる', closeSheet)),
       h('h2', null, '使い方'), h('div', { class: 'card' }, h('div', { class: 'set' }, lines(HOW))),
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
-        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
+        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(pc ? '動画を見ているときの設定や一覧にも効きます。' : info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
           native('prime', { other: v }).catch(say);
         }), fine('ふだんは amazon.co.jp。うまく開かないときだけ変えてみてください。')),
-        info && set('ログインからやり直す', h('div', { class: 'row' }, Object.keys(NAMES).map((k) => h('button', { class: 'btn small', type: 'button', onclick: () => confirm(NAMES[k] + ' のログインと控えを、このアプリから消します。次に開いたとき、ログインし直しになります。') && native('clear', { service: k }).then(() => toast(NAMES[k] + ' をまっさらにしました'), say) }, NAMES[k]))), fine('再生できなくなったときに。サービスの契約やほかの端末には何も起きません。')),
-        info && set('中身の更新', ver, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => native('update').then((r) => {
-          toast(r.changed ? '新しくしました' : 'いちばん新しい中身です');
-          if (r.changed) setTimeout(() => native('reload').catch(() => {}), 700);
-        }, say) }, '新しい中身を確かめる')), fine('サイトの作りが変わったときの直しは、アプリを開くたびに自動で届きます。')),
+        info && !pc && set('ログインからやり直す', h('div', { class: 'row' }, Object.keys(NAMES).map((k) => h('button', { class: 'btn small', type: 'button', onclick: () => confirm(NAMES[k] + ' のログインと控えを、このアプリから消します。次に開いたとき、ログインし直しになります。') && native('clear', { service: k }).then(() => toast(NAMES[k] + ' をまっさらにしました'), say) }, NAMES[k]))), fine('再生できなくなったときに。サービスの契約やほかの端末には何も起きません。')),
+        info && set('中身の更新', ver, h('div', { class: 'row', style: 'margin-top:8px' }, renew(), pc && zip('ファイルを保存')), fine(pc ? '選んだフォルダの中身が新しくなると、自動で読み直します。ほかのパソコンに入れたときは、' + RENEW : 'サイトの作りが変わったときの直しは、アプリを開くたびに自動で届きます。')),
+        pc && set('しらべる', h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => {
+          const p = e.currentTarget.closest('.set');
+          native('inspect').then((r) => {
+            p.querySelectorAll('.log').forEach((x) => x.remove());
+            p.append(h('pre', { class: 'log' }, (r.sent ? 'この内容は、直すときに見られるように記録しました。' : '合言葉がまだ入っていないので、記録は送っていません。') + '\n\n' + r.text));
+          }, say);
+        } }, '開いている作品のページをしらべる')), fine('字幕が出ないときに。最後に見ていたページの様子を調べます。')),
         info && logs.length ? set('しらべた記録', h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => {
           const p = e.currentTarget.closest('.set');
           const o = p.querySelector('.log');
           if (o) return o.remove();
           p.append(h('pre', { class: 'log' }, logs.map((x) => new Date(x.at * 1000).toLocaleString('ja-JP') + '  ' + JSON.stringify({ ...x, at: undefined }, null, 1)).join('\n\n')));
         } }, '最近の' + logs.length + '件を見る'))) : ''),
-      !info && [h('h2', null, '専用アプリの入れ方'), h('div', { class: 'card' }, h('div', { class: 'set' }, h('p', null, '字幕を2つ出すには、iPhone・iPad の専用アプリが要ります。'), lines(INSTALL), h('p', { style: 'margin-top:12px' }, h('a', { class: 'btn main', href: IPA, style: 'text-decoration:none;width:100%' }, 'アプリのファイルを保存'))))],
+      !info && [h('h2', null, '専用アプリの入れ方'), h('div', { class: 'card' }, h('div', { class: 'set' }, h('p', null, 'iPhone・iPad で字幕を2つ出すには、専用アプリが要ります。'), lines(INSTALL), h('p', { style: 'margin-top:12px' }, h('a', { class: 'btn main', href: IPA, style: 'text-decoration:none;width:100%' }, 'アプリのファイルを保存'))))],
     ));
     document.body.classList.add('lock');
     document.body.append(sheet);
@@ -818,18 +877,21 @@ h2 .pill { margin-left: auto; }
     try {
       info = await native('hello');
     } catch (e) {
+      if (pc && /読み込み直/.test(e.message)) location.reload(); // 拡張機能が新しくなった・外された。受け口を作り直す
       return;
     }
     // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。
     // 古いアプリで選んであった分(この画面の控えと、字幕の画面の設定 light)は、ここで1回だけ渡す
     if (info.look) {
       delete document.documentElement.dataset.old;
-      const old = info.prefs && info.prefs.light;
-      const own = store.get('light', '') || (old === 'light' || old === 'dark' ? old : '');
-      store.set('light', '');
-      if (old) {
+      const was = info.prefs && info.prefs.light;
+      // パソコン版では、描く前に色が決まるように控えも持つ(窓ごと変わるアプリとちがい、返事が来るまで前の色が見える)。渡すのは、入れたあとの1回だけ
+      const own = store.get('pc', false) ? '' : store.get('light', '') || (was === 'light' || was === 'dark' ? was : '');
+      store.set('light', pc ? light() : '');
+      if (pc) store.set('pc', true);
+      if (was) {
         info.prefs = { ...info.prefs, light: 'auto' };
-        if (old !== 'auto') native('prefs', { value: info.prefs }).catch(() => {});
+        if (was !== 'auto') native('prefs', { value: info.prefs }).catch(() => {});
       }
       if (own && info.look === 'auto') pickLight(own);
       else window.futaLight(light());
@@ -849,11 +911,11 @@ h2 .pill { margin-left: auto; }
     }
   };
   // 新しいアプリの明るさは窓ごと変わり、ここには端末の設定の変化として届く。字幕の画面で変えて戻ったとき、返事を待つ間に前の色を見せない
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => info && info.look && window.futaLight(''));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => !pc && info && info.look && window.futaLight(''));
   skin();
   paint();
-  window.futaShown();
-  if (!port) {
+  window.futaShown().then(() => pc && info && checkOld()).catch(() => {});
+  if (!port || pc) {
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && window.futaShown());
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }

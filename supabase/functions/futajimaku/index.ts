@@ -3,6 +3,9 @@
 //   yaku             … 日本語の字幕が無い動画のセリフを、前後の流れをふまえて訳す(できた文から順に返す)
 //   yaku + to:'who'  … だれのセリフかを当てる(step:'cast' は登場人物の一覧、step:'lines' は1つずつの話し手)
 //   yaku + to:'easy' … 英語のセリフを、やさしい英語に言いかえる
+//   yaku + to:'en'   … 日本語の字幕しか無い作品のセリフを、英語に訳す(動きは yaku と同じ)
+//   yaku + to:'idiom' … 字幕に下線を引くための、熟語さがし
+//   yaku + to:'bun'  … 1つの文から何を覚えればよいかを、カードにする
 //   (to で分けるのは、iPhone に入れてあるアプリが、AI への頼みごとを explain と yaku の2つの名前でしか通さないため)
 // 合言葉の鍵(jibun_access)を確かめてから動く。同じ頼みには futa_cache の控えを返す。
 // キーは同じ Supabase の中の、あさよみ用の Gemini のキー(asayomi_secret.gemini_key)を借りる。
@@ -112,6 +115,26 @@ async function call(model: string, key: string, q: Ask, signal: AbortSignal, onT
 
 // 終わり方が「中身を理由に断られた」か(混んでいる・長すぎるのではなく)。同じ頼みは、くり返しても同じになる
 const refusal = (fin: string) => !!fin && !/^(STOP|error|MAX_TOKENS)/.test(fin);
+// 小さいモデルが2つとも、中身を理由に断った
+class Unfit extends Error {}
+// 控えを見てから頼む。断られたことも控えて、3日は同じ頼みをくり返さない(1日の回数だけが減るので)。none=断られたときの答え
+// deno-lint-ignore no-explicit-any
+async function once(ck: string, make: () => Promise<any>, none?: unknown) {
+  const old = await cached(ck);
+  if (old && !old.no) return old;
+  if (!old || !(old.until > Date.now())) {
+    try {
+      const r = await make();
+      await keep(ck, r);
+      return r;
+    } catch (e) {
+      if (!(e instanceof Unfit)) throw e;
+      await keep(ck, { no: 1, until: Date.now() + 72 * 3600_000 });
+    }
+  }
+  if (none) return none;
+  throw new Error('このセリフは、AI(Gemini)が説明できませんでした');
+}
 
 /* ---------- 押した言葉の意味 ---------- */
 
@@ -128,13 +151,14 @@ const cut = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim
 
 // 小さいモデルに頼む。遅いときは、待ったままもう1つにも頼み、先に答えたほうを使う。
 // spare=回数の少ない大きいモデル。少し遅いだけのときは頼まず、小さいモデルが全部だめだったときと、
-// 待てる時間の半分をすぎても、どれからも答えが来ないときにだけ使う
+// 待てる時間の半分をすぎても、どれからも答えが来ないときにだけ使う。小さいモデルが2つとも中身を理由に断ったら、大きいモデルには頼まずに Unfit
 async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: number, spare: string[] = []) {
   const { key } = await gemini();
   const list = [...FAST, FAST[0]];
   const models = [...list, ...spare];
   const ctrl = new AbortController();
   const why: string[] = [];
+  const no: string[] = []; // 中身を理由に断ったモデル
   let i = 0;
   let live = 0;
   let upto = list.length; // 返事を待っているあいだにも頼んでよい所まで
@@ -155,7 +179,7 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
     const fail = (s: string) => {
       stop();
       console.log('ai:', why.join(' | '), s);
-      reject(new Error(/429|503/.test(why.join(' ')) ? 'AI が混み合っています' : 'いまは AI につながりません'));
+      reject(no.length > 1 ? new Unfit(s) : new Error(/429|503/.test(why.join(' ')) ? 'AI が混み合っています' : 'いまは AI につながりません'));
     };
     const start = () => {
       clearTimeout(timer);
@@ -167,9 +191,10 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
       live++;
       let out = '';
       call(model, key, q, ctrl.signal, (s) => (out += s))
-        .then(() => {
+        .then((fin) => {
           const v = ok(out);
-          if (!v) throw new Error(`${model} 読めない答え`);
+          if (!v && refusal(fin) && !no.includes(model)) no.push(model);
+          if (!v) throw new Error(`${model} ${refusal(fin) ? `断られた(${fin})` : '読めない答え'}`);
           stop();
           resolve(v);
         })
@@ -177,7 +202,8 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
           if (ctrl.signal.aborted) return;
           why.push(e instanceof Error ? e.message : String(e));
           live--;
-          start();
+          if (no.length > 1) fail('断られた');
+          else start();
         });
       timer = setTimeout(start, wait);
     };
@@ -195,6 +221,21 @@ function readObj(s: string): any {
   }
 }
 
+// 押された所のまわり(作品・前後のセリフ・日本語の字幕)を、AI に渡す形に並べる
+// deno-lint-ignore no-explicit-any
+function scene(b: any, line: string, ja: string) {
+  const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(-n).map((x) => cut(x, 200)).filter(Boolean);
+  const before = list(b.before, 3);
+  const after = list(b.after, 1);
+  return [
+    b.title ? `作品: ${cut(b.title, 120)}` : '',
+    before.length ? `前のセリフ:\n${before.join('\n')}` : '',
+    `このセリフ: ${line}`,
+    ja ? `日本語の字幕: ${ja}` : '',
+    after.length ? `次のセリフ: ${after.join(' ')}` : '',
+  ].filter(Boolean).join('\n');
+}
+
 // deno-lint-ignore no-explicit-any
 async function explain(b: any) {
   const word = cut(b.word, 80);
@@ -203,21 +244,8 @@ async function explain(b: any) {
   const lang = cut(b.lang, 8) || 'en';
   const ja = cut(b.ja, 400);
   const ck = 'ex1:' + (await sha256([lang, word.toLowerCase(), line, ja].join('|'))).slice(0, 40);
-  const { data } = await db.from('futa_cache').select('data').eq('key', ck).maybeSingle();
-  if (data?.data) return data.data;
-  const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(-n).map((x) => cut(x, 200)).filter(Boolean);
-  const before = list(b.before, 3);
-  const after = list(b.after, 1);
-  const text = [
-    b.title ? `作品: ${cut(b.title, 120)}` : '',
-    before.length ? `前のセリフ:\n${before.join('\n')}` : '',
-    `このセリフ: ${line}`,
-    ja ? `日本語の字幕: ${ja}` : '',
-    after.length ? `次のセリフ: ${after.join(' ')}` : '',
-    `押された言葉: ${word}`,
-  ].filter(Boolean).join('\n');
-  const r = await fastest(
-    { system: EXPLAIN, text, max: 4096, json: true }, // 上限には、答える前に考える分も入る
+  return await once(ck, () => fastest(
+    { system: EXPLAIN, text: `${scene(b, line, ja)}\n押された言葉: ${word}`, max: 4096, json: true }, // 上限には、答える前に考える分も入る
     (s) => {
       const o = readObj(s);
       const one = Array.isArray(o) ? o[0] : o;
@@ -226,12 +254,10 @@ async function explain(b: any) {
     2200,
     15_000, // アプリは18秒で待つのをやめる
     [BIG[0]],
-  );
-  await db.from('futa_cache').upsert({ key: ck, data: r, at: new Date().toISOString() });
-  return r;
+  ));
 }
 
-/* ---------- 日本語の字幕が無い動画の訳 ---------- */
+/* ---------- 日本語の字幕が無い動画の訳・英語の字幕が無い作品の訳 ---------- */
 
 const YAKU = [
   'あなたは、映画やドラマ、YouTube の字幕翻訳者です。渡すのは、1本の動画のセリフを順に並べたもの(番号つき)です。',
@@ -243,20 +269,45 @@ const YAKU = [
   '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない)。頼まれた全部の番号を順に: {"i":0,"ja":"…"}',
 ].join('\n');
 
-type Line = { i: number; ja: string };
+// 英語を読む人の力。やさしい英語(下の EASY)と分け合う
+const READER = (lv: number) => (lv === 2 ? '読む人の力: 中学校の英語くらい(CEFR A2。よく使う1500語くらい。短い文なら読める)。' : '読む人の力: 高校の英語くらい(CEFR B1。よく使う3000語くらい。ふつうの長さの文なら読める)。');
 
-// 訳を、できた順に emit へ渡す。返すのは終わり方: error=できなかった、no=AI が中身を理由に訳さなかった(くり返し頼んでも同じ)
+const ENGLISH = (lv: number) =>
+  [
+    'あなたは、日本のアニメ・映画・ドラマの英語字幕を作る翻訳者です。渡すのは、1本の作品の日本語のセリフを順に並べたもの(番号つき)です。',
+    '番号ごとに、英語の字幕を作ってください。英語を学ぶ日本人がお手本として読むので、文法の正しい、その場面で本当に言いそうな話し言葉の英語だけを書きます。',
+    lv ? READER(lv) + 'その人がそのまま読める言葉と、文の長さで書く。むずかしい単語・熟語・スラングは使わない。' : '',
+    '- 直訳調にしない。日本語で省かれている主語や目的語は、話の流れから考えておぎなう。',
+    '- 話し手の調子(ていねい・乱暴・子どもっぽい、など)が、英語でも伝わるようにする。I’m, don’t, can’t のような短い形でよい。',
+    '- 1つの番号の訳は、その番号のセリフの内容だけにする。前や次の番号の内容を混ぜない。長さは12語くらいまで(長いセリフは、大事な内容を落とさずに短く言う)。',
+    '- 1つの文がいくつかの番号に分かれているときは、順に読んでつながる英語になるように分ける。どの番号も空にしない。',
+    '- 自動で聞き取った字幕のときは、聞きまちがいや句読点の抜けがある。前後から正しい言葉を考えて訳す。',
+    '- 人名・場所や技の名前・作品名は、その作品の英語版で通っている書き方にする。分からなければ、ふつうのローマ字で。',
+    '- 「さん」「君」「先輩」「お兄ちゃん」などの呼び方は、-san や senpai のまま残さず、英語の字幕として自然な形にする(下の名前だけ、Mr. や Ms.、2人の間がらに合う呼びかけ)。',
+    '- 「いただきます」「よろしく」「お疲れさま」のような決まり文句は、英語ならその場面で何と言うかで訳す。',
+    '- 頭に (太郎) のような話し手の名前が付いていても、訳には入れない。音の説明だけの番号は、(door closes) のように短く書く。',
+    '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない)。頼まれた全部の番号を順に: {"i":0,"t":"…"}',
+  ].filter(Boolean).join('\n');
+
+const JA = /[ぁ-んァ-ヶ一-龠]/; // 日本語の字
+
+type Line = { i: number; ja?: string; t?: string };
+
+// 訳を、できた順に emit へ渡す。en=英語への訳(答えは ja の代わりに t に入れる)。
+// 返すのは終わり方: error=できなかった、no=AI が中身を理由に訳さなかった(くり返し頼んでも同じ)
 // deno-lint-ignore no-explicit-any
-async function yaku(b: any, emit: (o: Line) => void): Promise<{ error?: string; no?: number }> {
+async function yaku(b: any, emit: (o: Line) => void, en = false): Promise<{ error?: string; no?: number }> {
   const lines: string[] = (Array.isArray(b.lines) ? b.lines : []).slice(0, 80).map((x: unknown) => cut(x, 400));
   if (!lines.length) return {};
   const before = (Array.isArray(b.before) ? b.before : []).slice(-6).map((x: unknown) => cut(x, 300));
   const title = cut(b.title, 160);
-  const ck = 'ya1:' + (await sha256([cut(b.lang, 8), title, lines.join('\n')].join('|'))).slice(0, 40);
+  const lv = +b.level === 1 || +b.level === 2 ? +b.level : 0;
+  const ck = (en ? `en1:${lv}:` : 'ya1:') + (await sha256([cut(b.lang, 8), title, lines.join('\n')].join('|'))).slice(0, 40);
+  const put = (i: number, s: string) => emit(en ? { i, t: s } : { i, ja: s });
   const had = await cached(ck);
   if (Array.isArray(had) || had?.until > Date.now()) {
     const xs: string[] = had.ja || had;
-    xs.forEach((ja: string, i: number) => ja && emit({ i, ja }));
+    xs.forEach((s: string, i: number) => s && put(i, s));
     return xs.some(Boolean) ? {} : { no: 1 };
   }
   const { key, models } = await gemini();
@@ -287,16 +338,16 @@ async function yaku(b: any, emit: (o: Line) => void): Promise<{ error?: string; 
         to = m.index! + m[0].length;
         const o = readObj(m[0]);
         const i = Number(o?.i ?? NaN);
-        const ja = cut(o?.ja, 200);
-        if (!Number.isInteger(i) || !lines[i] || got[i] || !ja) continue;
-        got[i] = ja;
-        emit({ i, ja });
+        const s = en ? cut(o?.t, 400) : cut(o?.ja, 200);
+        if (!Number.isInteger(i) || !lines[i] || got[i] || !s || (en && JA.test(s))) continue; // 英語の中に日本語が残っていたら、訳せていない
+        got[i] = s;
+        put(i, s);
       }
       out = out.slice(to);
     };
     let fin = '';
     try {
-      fin = await call(model, key, { system: YAKU, text, max: 12000 }, ctrl.signal, (s) => {
+      fin = await call(model, key, { system: en ? ENGLISH(lv) : YAKU, text, max: 12000 }, ctrl.signal, (s) => {
         last = Date.now();
         out += s;
         take();
@@ -461,7 +512,8 @@ async function big<T>(q: Ask, end: number, ok: Read<T>, no: string, missed?: () 
     if (end - from < 25_000) break;
     let unfit = false;
     try {
-      const v = ok(await ask(m, q, end - from));
+      // 残りが100秒を切ったら、深く考えさせない(考えているうちに時間切れになる)
+      const v = ok(await ask(m, q.think === 'HIGH' && end - from < 100_000 ? { ...q, think: 'MEDIUM' } : q, end - from));
       if (v) return { v, half: false, shut: false };
       console.log('who:', m, '読めない答え');
       unfit = true;
@@ -774,7 +826,7 @@ async function whoLines(b: any) {
     const xs = (await Promise.all([side, ...more])).filter((x): x is Map<number, Mark> => !!x);
     // どのモデルにも断られた所は、名前の無いまま控えて、何度も頼まない(3時間たったら作り直す)。
     // ただ混んでいるだけのときと、前に作った名前があるときは、控えに手を付けない
-    if (xs.length < 2 && (!shut || prev(await cached(ck)))) throw new Error('AI が混み合っています');
+    if (xs.length < 2 && (!shut || !r.shut || prev(await cached(ck)))) throw new Error('AI が混み合っています');
     for (let i = from; i < to; i++) {
       const votes = new Map<number | string, number>();
       for (const x of xs) {
@@ -796,7 +848,7 @@ async function whoLines(b: any) {
 const EASY = (lv: number) =>
   [
     'あなたは、英語を学んでいる日本人のために、映画・ドラマの英語の字幕を、やさしい英語に書き直す人です。お手本として読まれるので、文法の正しい英語だけを書きます。',
-    lv === 2 ? '読む人の力: 中学校の英語くらい(CEFR A2。よく使う1500語くらい。短い文なら読める)。' : '読む人の力: 高校の英語くらい(CEFR B1。よく使う3000語くらい。ふつうの長さの文なら読める)。',
+    READER(lv),
     '渡すのは、1本の作品のセリフを順に並べたもの(番号つき)です。その人にはむずかしいセリフだけを、書き直してください。',
     '- むずかしい単語・熟語・スラング・遠回しな言い方を、その力の人が知っている言葉に替える。長くて入り組んだ文は、短い文に分ける。',
     // やさしくしようとして、時制のくずれた英語(We should be there an hour ago など)を書くことがあったので、例を付けてある
@@ -811,6 +863,13 @@ const EASY = (lv: number) =>
     '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない): {"i":3,"t":"…"}。最後の行に必ず {"end":1} を書く。',
   ].join('\n');
 
+// 1本の作品のセリフを、番号つきで AI に渡す形に並べる
+// deno-lint-ignore no-explicit-any
+function script(b: any, title: string, lines: string[], not: string) {
+  const before = (Array.isArray(b.before) ? b.before : []).slice(-4).map((x: unknown) => cut(x, 300));
+  return (title ? `作品: ${title}\n` : '') + (before.length ? `=== ここまでの流れ(${not}) ===\n${before.join('\n')}\n` : '') + `=== セリフ ===\n${lines.map((x, i) => `${i}: ${x}`).join('\n')}`;
+}
+
 // deno-lint-ignore no-explicit-any
 async function easy(b: any) {
   const lines: string[] = (Array.isArray(b.lines) ? b.lines : []).slice(0, 80).map((x: unknown) => cut(x, 400));
@@ -818,12 +877,8 @@ async function easy(b: any) {
   if (!lines.length) return { items: [] };
   const title = cut(b.title, 160);
   const ck = 'ea2:' + (await sha256([lv, title, lines.join('\n')].join('|'))).slice(0, 40);
-  const old = await cached(ck);
-  if (old) return old;
-  const before = (Array.isArray(b.before) ? b.before : []).slice(-4).map((x: unknown) => cut(x, 300));
-  const text = (title ? `作品: ${title}\n` : '') + (before.length ? `=== ここまでの流れ(書き直さない) ===\n${before.join('\n')}\n` : '') + `=== セリフ ===\n${lines.map((x, i) => `${i}: ${x}`).join('\n')}`;
-  const r = await fastest(
-    { system: EASY(lv), text, max: 12_000 },
+  return await once(ck, () => fastest(
+    { system: EASY(lv), text: script(b, title, lines, '書き直さない'), max: 12_000 },
     (s) => {
       if (!/"end"/.test(s)) return null; // 途中で切れた答え
       // 1行に1つと頼んでも、1行にまとめたり、配列で囲んだり、番号を文字にしたりすることがある
@@ -836,9 +891,100 @@ async function easy(b: any) {
     },
     9000,
     45_000, // 1本の作品で40回ほど頼むので、大きいモデルには頼まない
-  );
-  await keep(ck, r);
-  return r;
+  ), { items: [], no: 1 });
+}
+
+/* ---------- 熟語さがしと、文のカード ---------- */
+
+// AI が挙げた表現(t)が、その文に本当に出てくるか。出てくれば、文に書いてあるとおりの字と場所を返す。
+// 大文字と小文字・’ と '・はしの句読点は、AI が書きかえることがあるので、ちがっていてもよい
+function spot(line: string, t: string) {
+  const w = t.replace(/^[\s.,!?…"“”]+|[\s.,!?…"“”]+$/g, '').replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/['’‘]/g, "['’‘]").replace(/\s+/g, '\\s+');
+  const m = w ? new RegExp(`(?<![\\p{Script=Latin}\\p{N}])${w}(?![\\p{Script=Latin}\\p{N}])`, 'iu').exec(line) : null;
+  return m && { t: m[0], from: m.index, to: m.index + m[0].length };
+}
+// 文に無い物・意味の無い物・shape に合わない物を捨てる。文の中で重なる物は、先に挙げたほうだけを残す
+// deno-lint-ignore no-explicit-any
+function real(xs: any, line: string, most: number, shape = /./) {
+  const at: { from: number; to: number }[] = [];
+  // deno-lint-ignore no-explicit-any
+  const out: any[] = [];
+  for (const x of Array.isArray(xs) ? xs : []) {
+    const p = spot(line, cut(x?.t, 160));
+    const mean = cut(x?.mean, 40);
+    if (!p || !shape.test(p.t) || !mean || out.length >= most || at.some((y) => p.from < y.to && y.from < p.to)) continue;
+    at.push(p);
+    out.push({ t: p.t, base: cut(x.base, 60) || p.t, mean, note: cut(x.note, 80) });
+  }
+  return out;
+}
+
+const IDIOM = [
+  'あなたは、英語を学んでいる日本人のために、映画・ドラマの英語の字幕から、覚えるとよい熟語を見つけて下線を引く人です。',
+  '渡すのは、1本の作品のセリフを順に並べたもの(番号つき)です。高校の英語を終えた人が、単語を1つずつ知っていても意味をつかめない言い方だけを選んでください。',
+  '- 選ぶ物: 句動詞(put up with, show up)・熟語(call it a day, out of the blue)・決まり文句(Fair enough, You bet)。2語より少ない物は選ばない。',
+  '- 選ばない物: 1語の単語。中学で習う物(want to, have to, be going to, a lot of, thank you, look at, get up, come back, How about など)。文字どおりに読めば分かる言い方。人・場所・作品の名前。長いセリフの丸ごと。',
+  '- 1つの番号に、多くて2つ。何も選ばない番号のほうが多いのがふつう。多すぎると画面がうるさくなるので、迷ったら選ばない。',
+  '- t: その番号のセリフに出てくる形のまま、続いている字を写す(大文字と小文字・短い形を変えない)。離れた句動詞は、間もふくめて写す(例: I gave it up. → gave it up)。',
+  '- base: もとの形(例: give up)。',
+  '- mean: この場面での意味を日本語で、16字まで。',
+  '答えは1行に1つの JSON だけ(配列で囲まない・前置きを書かない): {"i":3,"t":"gave it up","base":"give up","mean":"あきらめた"}。最後の行に必ず {"end":1} を書く。',
+].join('\n');
+
+// deno-lint-ignore no-explicit-any
+async function idiom(b: any) {
+  const lines: string[] = (Array.isArray(b.lines) ? b.lines : []).slice(0, 40).map((x: unknown) => cut(x, 400));
+  if (!lines.length) return { items: [] };
+  const title = cut(b.title, 160);
+  const ck = 'id1:' + (await sha256([title, lines.join('\n')].join('|'))).slice(0, 40);
+  return await once(ck, () => fastest(
+    { system: IDIOM, text: script(b, title, lines, '選ばない'), max: 12_000 },
+    (s) => {
+      if (!/"end"/.test(s)) return null; // 途中で切れた答え
+      const got = [...s.matchAll(/\{[^{}]*\}/g)].map((m) => readObj(m[0])).map((o) => ({ ...o, i: Number(o?.i ?? NaN) })).filter((o) => Number.isInteger(o.i) && lines[o.i] && o.t);
+      if (!got.length && /"i"/.test(s)) return null; // 書いてあるのに読めなかった(「熟語なし」と控えてしまわないように)
+      // 下線を引くのは、2〜8語の続きだけ(1語の単語と、文を丸ごと写したような物は捨てる)
+      return { items: lines.flatMap((x, i) => real(got.filter((o) => o.i === i), x, 2, /^\S+(\s+\S+){1,7}$/).map(({ t, base, mean }) => ({ i, t, base, mean }))) };
+    },
+    9000,
+    45_000, // やさしい英語と同じく、1本の作品で何十回も頼むので、大きいモデルには頼まない
+  ), { items: [], no: 1 });
+}
+
+const BUN = [
+  'あなたは、映画・ドラマ・動画の字幕で英語を学ぶ日本人の、となりに座っている先生です。',
+  '1つのセリフを渡します。そこから何を覚えればよいかが、ひと目で分かるカードを作ってください。',
+  'ja: この場面での自然な訳。日本語の字幕があれば、それと食いちがわないように。字幕が意訳や省略のときは、英語が何と言っているのかが分かる訳にする。前や次のセリフの内容は混ぜない。',
+  'parts: 覚えるとよい表現を、大事な順に0〜4個。句動詞・熟語・決まり文句・くだけた言い方・知らないと取りちがえる語から選ぶ。中学のはじめに習う物(want to, look at, I think など)と、人や場所の名前は入れない。数をそろえるために、ふつうの語を足さない。無ければ空の配列。',
+  '- t: このセリフに出てくる形のまま、続いている字を写す(大文字と小文字・短い形を変えない。「…」で略さない)。離れた句動詞は、間もふくめて写す(例: I gave it up. → gave it up)。',
+  '- base: もとの形(例: give up)。',
+  '- mean: この場面での意味を日本語で、20字まで。',
+  '- note: 使い方やニュアンス(どんなときに言うか・くだけた言い方か・もとの意味とのつながりなど)を1文、40字まで。書くことが無ければ空文字。',
+  'gram: 文のつくりで大事な1点(省かれた語・語順・時制・仮定の言い方など)を、このセリフの言葉を使って50字まで。とくに無ければ空文字。',
+  'ex: parts のはじめの表現を使った、このセリフとは別の短い例文(en。10語まで。ふだんの暮らしで言いそうな文)と、その訳(ja)。parts が空なら null。',
+  '答えは JSON 1つだけ: {"ja":"","parts":[{"t":"","base":"","mean":"","note":""}],"gram":"","ex":{"en":"","ja":""}}',
+].join('\n');
+
+// deno-lint-ignore no-explicit-any
+async function bun(b: any) {
+  const line = cut(b.line, 600);
+  if (!line) throw new Error('文がありません');
+  const ja = cut(b.ja, 400);
+  const ck = 'bu1:' + (await sha256([cut(b.lang, 8) || 'en', line, ja].join('|'))).slice(0, 40);
+  return await once(ck, () => fastest(
+    { system: BUN, text: scene(b, line, ja), max: 4096, json: true },
+    (s) => {
+      const o = readObj(s);
+      const main = cut(o?.ja, 300);
+      if (!main) return null;
+      // 例文は、はじめの表現のための物。それを捨てたときは、例文も出さない
+      const ex = spot(line, cut(o.parts?.[0]?.t, 160)) ? { en: cut(o.ex?.en, 160), ja: cut(o.ex?.ja, 120) } : null;
+      return { ja: main, parts: real(o.parts, line, 4), gram: cut(o.gram, 100), ex: ex?.en && ex.ja && !JA.test(ex.en) && plain(ex.en) !== plain(line) ? ex : null };
+    },
+    4000, // 答えが長めなので、言葉の意味(explain)より少し待ってから、もう1つに頼む
+    16_000, // アプリは20秒で待つのをやめる
+    [BIG[0]],
+  ));
 }
 
 Deno.serve(async (req) => {
@@ -851,10 +997,13 @@ Deno.serve(async (req) => {
     if (b.action !== 'yaku') return json({ error: 'unknown action' }, 400);
     if (b.to === 'who') return json(await (b.step === 'cast' ? whoCast(b) : whoLines(b)));
     if (b.to === 'easy') return json(await easy(b));
-    if (b.to) return json({ error: 'unknown action' }, 400);
+    if (b.to === 'idiom') return json(await idiom(b));
+    if (b.to === 'bun') return json(await bun(b));
+    const en = b.to === 'en';
+    if (b.to && !en) return json({ error: 'unknown action' }, 400);
     if (!b.stream) {
       const items: Line[] = [];
-      const r = await yaku(b, (o) => items.push(o));
+      const r = await yaku(b, (o) => items.push(o), en);
       return json(r.error ? r : { items, ...r }, r.error ? 503 : 200);
     }
     const enc = new TextEncoder();
@@ -870,7 +1019,7 @@ Deno.serve(async (req) => {
         };
         put('\n');
         const beat = setInterval(() => put('\n'), 4000);
-        work.p = yaku(b, (o) => put(JSON.stringify(o) + '\n'))
+        work.p = yaku(b, (o) => put(JSON.stringify(o) + '\n'), en)
           .then((r) => put(JSON.stringify(r.error ? r : { done: true, ...r }) + '\n'), (e) => put(JSON.stringify({ error: String(e?.message || e) }) + '\n'))
           .finally(() => {
             clearInterval(beat);

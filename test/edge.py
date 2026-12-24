@@ -46,7 +46,8 @@ class Browser:
 
 
 class Tab:
-    def __init__(self, url):
+    # kind: page(ふつう) / worker(拡張機能の裏の台本) / browser(ブラウザそのもの。call だけ使える)
+    def __init__(self, url, kind='page'):
         self.w = websocket.create_connection(url, enable_multithread=True)
         self.n = 0
         self.lock = threading.Lock()
@@ -56,6 +57,10 @@ class Tab:
         self.logs = []
         self.seen = []  # serve を通った住所
         threading.Thread(target=self._read, daemon=True).start()
+        if kind == 'worker':
+            self.call('Runtime.enable')
+        if kind != 'page':
+            return
         for m in ('Page.enable', 'Runtime.enable', 'Log.enable'):
             self.call(m)
         self.frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
