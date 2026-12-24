@@ -225,6 +225,10 @@ def netflix_futsuu(b):
     c.f("[...FutaView.cur.ui.host.shadowRoot.querySelectorAll('.card button')].find((x) => x.getAttribute('aria-label') === '保存').click()")
     time.sleep(0.4)
     x = json.loads(c.f("JSON.stringify((__named('cloud').map((x) => x.body).filter((x) => x.action === 'save')[0]) || {})"))
+    # アプリを裏に回したとき。前に知らせてから15秒たっていなくても、いまの場所を覚える
+    c.f("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden")
+    w = json.loads(c.f("JSON.stringify(__named('watch').map((x) => x.body).pop() || {})"))
+    c.check('裏に回すときに、いまの場所を覚える', w.get('video') == '81000002' and 30 <= w.get('t', 0) <= 36, w)
     c.check('保存する表現に、ホームから場面へ戻るための印が付く', [x.get('service'), x.get('video')] == ['netflix', '81000002'] and x.get('url', '').startswith('https://www.netflix.com/watch/81000002'), x)
     c.f('FutaView.leave()')
     time.sleep(0.8)
@@ -385,6 +389,21 @@ def netflix_nihongonashi(b):
     c.check('訳が、同じ時刻の英語の下に出る', c.shown()[1].startswith('訳「'), c.shown())
     n = json.loads(c.f("JSON.stringify(__named('cloud').filter((x) => !x.body.to).map((x) => [x.body.action, x.body.lines.length, x.body.lang, x.body.title]))"))
     c.check('最初は少なく頼む(早く出すため)', n[0][0] == 'yaku' and n[0][1] <= 14 and n[0][2] == 'en' and n[0][3] == '作りものの物語', n[:3])
+    return c
+
+
+# AI が中身を理由に訳さなかった所は、空けたまま先へ進む
+def netflix_nihongonashi_kotowari(b):
+    pre = "globalThis.__y = []; __native.yaku = (b) => { __y.push(b.lines.join('|')); return { items: globalThis.__ok ? b.lines.map((t, i) => (i ? { i, ja: '訳' + t.slice(8, 15) } : null)).filter(Boolean) : [], no: 1 }; };"
+    c = Case(b, 'https://www.netflix.com/watch/81000001?mode=noja', pre)
+    toast = "(FutaView.cur.ui.host.shadowRoot.querySelector('.toast.on') || {}).textContent || ''"
+    c.check('続けて断られたら、そう知らせる', c.wait('FutaView.cur && FutaView.cur.ui && /訳せませんでした/.test(' + toast + ') ? 1 : 0', 20), c.f(toast))
+    time.sleep(2.5)
+    y = json.loads(c.f('JSON.stringify(__y)'))
+    c.check('同じ所はくり返さず先へ進み、3回でやめる', len(y) == 3 and len(set(y)) == 3, [x[:60] for x in y])
+    c.check('英語の字幕は、そのまま', c.st()['a'] == '英語' and not c.st()['rest'], c.st())
+    c.f('globalThis.__ok = 1; FutaView.cur.yaku.wait = 0; FutaView.site.seek(400)')
+    c.check('また訳せるようになったら、その先から出す', c.wait("/^訳line/.test(FutaView.cur.ui.host.shadowRoot.querySelector('.line.b').textContent) ? 1 : 0", 12), c.shown())
     return c
 
 
@@ -614,6 +633,18 @@ __native.who = (b) => {
     return c
 
 
+# 名前がまだ出ないわけを、見ている画面でも知らせる(設定を開かなくても分かるように)
+def netflix_dare_shirase(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001', "__native.who = (b) => new Promise((ok) => setTimeout(ok, 7000, { later: 7200 }));")
+    c.wait(READY)
+    now = "(FutaView.cur.ui.host.shadowRoot.querySelector('.toast.on') || {}).textContent || ''"
+    c.check('はじめは、単語の案内', c.wait('/英語の字幕の単語を押すと/.test(' + now + ') ? 1 : 0', 8), c.f(now))
+    c.check('AI が読んでいるあいだは、待てば出ると知らせる', c.wait('/読み終わると出ます/.test(' + now + ') ? 1 : 0', 12), c.f(now))
+    c.check('今日の分が無いときは、いつ出るかを知らせる', c.wait('/いま出せません.*今日の分を使い切りました.*時すぎ/.test(' + now + ') ? 1 : 0', 12), c.f(now))
+    c.check('同じ知らせは1回だけ', not c.wait('/（名前）/.test(' + now + ') ? 0 : 1', 8) or not c.wait('/（名前）/.test(' + now + ') ? 1 : 0', 3), c.f(now))
+    return c
+
+
 # AI が中身を理由に断った作品
 def netflix_dare_kotowari(b):
     c = Case(b, 'https://www.netflix.com/watch/81000001', "globalThis.__n = 0; __native.who = (b) => (__n++, { later: 10000, no: 1 });")
@@ -629,6 +660,20 @@ def netflix_dare_kotowari(b):
     press(c, '設定')
     time.sleep(0.3)
     c.check('わけも消える', '読めませんでした' not in tip(c), tip(c))
+    return c
+
+
+# いまの所だけ、だれのセリフかを当てられなかったとき
+def netflix_dare_nashi(b):
+    c = Case(b, 'https://www.netflix.com/watch/81000001', WHO + "const good = __native.who; __native.who = (b) => { const r = good(b); if (r.n && !b.from) { r.n = r.n.map(() => 0); r.sure = r.sure.replace(/1/g, '0'); } return r; };")
+    c.wait(READY)
+    c.wait("FutaView.cur.who && FutaView.cur.who.got[0] && FutaView.cur.who.got[1] ? 1 : 0", 15)
+    press(c, '設定')
+    time.sleep(0.3)
+    c.check('当てられなかったと書く。同じ所を頼み直さない', 'いまの所は、だれのセリフかを AI(Gemini)が当てられませんでした' in tip(c) and c.f("__who.filter((x) => x.step === 'lines' && !x.from).length") == 1, tip(c))
+    press(c, '閉じる')
+    c.f('FutaView.site.seek(400)')
+    c.check('ほかの所では、名前が出る', c.wait('/^（/.test(' + LINE + ') ? 1 : 0', 8), c.f(LINE))
     return c
 
 

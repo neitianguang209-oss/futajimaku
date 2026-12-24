@@ -338,7 +338,7 @@ window.C = (() => {
       eq('一覧: 読めない台本だと返す', (await app(cast())).r, { error: 'AI が読めない台本です' });
       const b = await app(cast());
       eq('一覧: 次からは頼まずに、待ってもらう', [b.r.no, b.r.later > 10000, L.calls.length], [1, true, 3]);
-      L.cache.set('wh1:netflix-x:no', { until: L.now() - 1 });
+      L.cache.set('wh1:netflix-x:no', Object.fromEntries(Object.keys(L.cache.get('wh1:netflix-x:no')).map((m) => [m, L.now() - 1])));
       L.ai = () => good;
       eq('一覧: 時間がたったら、もう一度ためす', names((await app(cast())).r), 'ダナ,ミロ,サラ');
       L.reset({ speed: 200 });
@@ -347,7 +347,13 @@ window.C = (() => {
       eq('一覧: 読めない答えばかりのときも同じ', (await app(cast())).r.no, 1);
       L.reset({ speed: 200 });
       L.ai = (m) => (/3\.6/.test(m) ? block : { status: 503, body: '{}' });
-      eq('一覧: ほかの AI が混んでいるだけなら、あとでまた来てもらう', [(await app(cast())).r.error, L.cache.has('wh1:netflix-x:no')], ['AI が混み合っています', false]);
+      eq('一覧: ほかの AI が混んでいるだけなら、混雑のせいだと返す', (await app(cast())).r.error, 'AI が混み合っています');
+      const w = (await app(cast())).r;
+      eq('一覧: 断ったのが1つだけなら、混雑が明けるころに、また来てもらう', [w.later > 60 && w.later <= 120, w.no], [true, undefined]);
+      await L.sleep(125_000);
+      L.ai = (m) => (/3\.6/.test(m) ? block : good);
+      const k6 = who((c) => /3\.6/.test(c.model));
+      eq('一覧: 混雑が明けたら、断った AI のほかに頼んで出す', [names((await app(cast())).r), who((c) => /3\.6/.test(c.model)) - k6], ['ダナ,ミロ,サラ', 0]);
       L.reset({ speed: 200 });
       put();
       L.ai = () => block;
@@ -361,6 +367,34 @@ window.C = (() => {
       L.ai = (m) => (big(m) ? block : { ms: 4000, text: ans(0, 60) });
       const d = (await app(lines(0, 60))).r;
       eq('行: 大きい AI だけが断ったら、小さい AI の答えを使う', [count(d), d.sure[0]], [60, '1']);
+      // 断られた所だけの話。ほかの所は、同じ AI にも頼む
+      const kb = who((x) => big(x.model));
+      L.ai = () => ({ ms: 4000, text: ans(60, 200) });
+      eq('行: 1か所で断られても、ほかの所は大きい AI に頼む', [count((await app(lines(60, 200))).r), who((x) => big(x.model)) - kb], [140, 1]);
+      // 大きい AI は断り、小さい AI は混んでいるだけ
+      L.reset({ speed: 200 });
+      put();
+      L.ai = (m) => (big(m) ? block : { status: 503, body: '{}' });
+      eq('行: 小さい AI が混んでいるだけなら、名前なしとは決めない', [(await app(lines(0, 60))).r.error, [...L.cache.keys()].filter((x) => /:0-60:(?!no)/.test(x)).length], ['AI が混み合っています', 0]);
+      const kc = who((x) => big(x.model));
+      L.ai = (m) => (big(m) ? block : { ms: 4000, text: ans(0, 60) });
+      eq('行: 聞き直しでは、断った AI にはもう頼まない', [count((await app(lines(0, 60))).r), who((x) => big(x.model)) - kc], [60, 0]);
+      // 前に出ていた名前は、断られても混んでいても消さない
+      for (const [n, f] of [['混んでいる', { status: 503, body: '{}' }], ['断る', block]]) {
+        L.reset({ speed: 200 });
+        put();
+        rest(3600e3);
+        L.ai = () => ({ ms: 4000, text: ans(0, 60) });
+        await app(lines(0, 60));
+        const key = [...L.cache.keys()].find((x) => /:0-60:(?!no)/.test(x));
+        L.cache.set(key, { ...L.cache.get(key), lite: L.now() - 4 * 3600e3 });
+        L.cache.set('rest1', {});
+        L.workers.forEach((x) => L.kill(x));
+        L.ai = (m) => (big(m) ? block : f);
+        await app(lines(0, 60));
+        await L.sleep(60_000);
+        eq('行: 作り直しで大きい AI が断り、小さい AI が' + n + 'とき、前の名前を残す', count((await app(lines(0, 60))).r), 60);
+      }
     },
 
     async 考えすぎて切れるAI(eq) {
@@ -375,6 +409,11 @@ window.C = (() => {
       put();
       L.ai = (m) => (big(m) ? { chunks: [{ after: 2000, raw: err }] } : { ms: 3000, text: ans(0, 60) });
       eq('短い混雑でも名前は出る', count((await app(lines(0, 60))).r), 60);
+      eq('すぐに切れただけの AI は、休ませない', L.cache.get('rest1') || {}, {});
+      const n = who((c) => big(c.model));
+      L.ai = () => ({ ms: 3000, text: ans(60, 200) });
+      await app(lines(60, 200));
+      eq('次の頼みは、また大きい AI から', who((c) => big(c.model)) - n, 1);
     },
 
     async 大きいAIの分を残す(eq) {
@@ -386,7 +425,16 @@ window.C = (() => {
       eq('言葉の意味: 遅いだけなら、大きい AI に頼まない', [(await L.gate(e)).body.mean, who((c) => big(c.model))], ['行く', 0]);
       L.reset({ speed: 60, secret });
       L.ai = (m) => (big(m) ? { ms: 900, text: mean } : { status: 503, body: '{}' });
-      eq('言葉の意味: 小さい AI が全部だめなら、1回だけ頼む', [(await L.gate(e)).body.mean, L.calls.map((c) => c.model.slice(7))], ['行く', ['3.5-flash-lite', '3.1-flash-lite', '3.5-flash-lite', '3.5-flash']]);
+      eq('言葉の意味: 小さい AI がだめなら、大きい AI に1回だけ頼む', [(await L.gate(e)).body.mean, L.calls.map((c) => c.model.slice(7))], ['行く', ['3.5-flash-lite', '3.1-flash-lite', '3.5-flash-lite', '3.5-flash']]);
+      L.reset({ speed: 40, secret });
+      L.ai = (m) => (big(m) ? { ms: 2500, text: mean } : { chunks: [], hang: true });
+      const t0 = L.now();
+      const h = await L.gate(e, { quit: 18_000 });
+      eq('言葉の意味: 小さい AI が黙ったままなら、待っているあいだに大きい AI に1回だけ頼む', [h.body && h.body.mean, L.now() - t0 < 15_000, L.calls.map((c) => c.model.slice(7))], ['行く', true, ['3.5-flash-lite', '3.1-flash-lite', '3.5-flash-lite', '3.5-flash']]);
+      L.reset({ speed: 40, secret });
+      L.ai = () => ({ chunks: [], hang: true });
+      const h2 = await L.gate(e, { quit: 18_000 });
+      eq('言葉の意味: だれも答えないときも、アプリが待っているうちに返す', [h2.status, h2.body && h2.body.error, L.calls.length], [502, 'いまは AI につながりません', 4]);
       L.reset({ speed: 60, secret });
       L.ai = () => ({ status: 503, body: '{}' });
       await L.gate({ action: 'yaku', lang: 'en', title: 'X', lines: ['Hello there.'] });
@@ -429,6 +477,56 @@ window.C = (() => {
       const { readWho } = L.worker().x;
       const m = readWho('0 2\n0 3\n1 2\n1 2\n2 1', 0, 3, CAST.cast);
       eq('行: 同じ行に、ちがう人が2度書いてあれば「?」', [0, 1, 2].map((i) => m.get(i).c + (m.get(i).q ? '?' : '')), ['2?', '2', '1']);
+    },
+
+    async 訳を断られたとき(eq) {
+      const S = Array.from({ length: 40 }, (_, i) => 'Line number ' + i);
+      const asked = (c) => c.text.split('セリフ ===\n')[1].split('\n').map((x) => +/^\d+/.exec(x)[0]);
+      const y = (o = {}) => ({ action: 'yaku', lang: 'en', title: 'X', lines: S, ...o });
+      const out = (xs) => xs.map((i) => JSON.stringify({ i, ja: '訳' + i })).join('\n');
+      const none = (r) => S.map((_, i) => i).filter((i) => !r.body.items.some((x) => x.i === i));
+      const shut = { chunks: [{ after: 800, raw: 'data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}\r\n\r\n' }] };
+      // 書いている途中で、7番だけを断る
+      L.reset({ speed: 60 });
+      L.ai = (m, c) => {
+        const xs = asked(c);
+        const at = xs.indexOf(7);
+        return at < 0 ? { ms: 1500, text: out(xs) } : { chunks: [{ after: 900, text: out(xs.slice(0, at)) + '\n{"i":7,"ja":"' }, { after: 100, text: '', fin: 'SAFETY' }] };
+      };
+      eq('途中で断られたら、その行だけを飛ばす', [none(await L.gate(y())), L.calls.length, who((c) => big(c.model))], [[7], 2, 0]);
+      const k = L.calls.length;
+      eq('飛ばした行があっても、控えから出す', [none(await L.gate(y())), L.calls.length], [[7], k]);
+      // どの行かを言わずに断る(33番がある限り、はじめから断る)
+      L.reset({ speed: 60 });
+      L.ai = (m, c) => (asked(c).includes(33) ? shut : { ms: 1500, text: out(asked(c)) });
+      const a = await L.gate(y());
+      eq('はじめから断られたら、半分ずつに分けて、だめな所だけを残す', [none(a).includes(33), none(a).length <= 3, who((c) => big(c.model))], [true, true, 0]);
+      const ka = L.calls.length;
+      await L.gate(y());
+      eq('その控えも使う', L.calls.length, ka);
+      // 何を渡しても断る
+      L.reset({ speed: 60 });
+      L.ai = () => shut;
+      const b = await L.gate(y());
+      eq('全部断られたら、そう返す(混雑とは言わない)', [b.status, b.body, L.calls.length <= 10, who((c) => big(c.model))], [200, { items: [], no: 1 }, true, 0]);
+      const kb = L.calls.length;
+      eq('断られた所は、くり返し頼まない', [(await L.gate(y())).body, L.calls.length], [{ items: [], no: 1 }, kb]);
+      await L.sleep(1000);
+      L.base += 73 * 3600e3;
+      L.ai = (m, c) => ({ ms: 1500, text: out(asked(c)) });
+      eq('何日かたったら、もう一度頼む', none(await L.gate(y())), []);
+      // 配列で囲む・何行かに分けて書く
+      for (const [n, f] of [['1行の配列', (xs) => JSON.stringify(xs.map((i) => ({ i, ja: '訳' + i })))], ['字下げした配列', (xs) => JSON.stringify(xs.map((i) => ({ i, ja: '訳' + i })), null, 2)], ['かこみの印つき', (xs) => '```json\n' + out(xs) + '\n```']]) {
+        L.reset({ speed: 60 });
+        L.ai = (m, c) => ({ ms: 1500, text: f(asked(c)) });
+        eq(n + 'でも読める', [none(await L.gate(y())), L.calls.length], [[], 1]);
+      }
+      // とても遅いとき
+      L.reset({ speed: 60 });
+      L.ai = (m, c) => ({ chunks: asked(c).map((i, n) => ({ after: 4000, text: out([i]) + '\n', ...(n === asked(c).length - 1 ? { fin: 'STOP' } : {}) })) });
+      const t0 = L.now();
+      const d = await L.gate(y());
+      eq('遅いときは、アプリが待っているうちに、できた分を返す', [d.status, d.body && d.body.items.length > 12, L.now() - t0 < 80_000], [200, true, true]);
     },
 
     async 前からある訳と意味(eq) {

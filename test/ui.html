@@ -31,7 +31,7 @@
     prefs: () => prefs, savePrefs: (p) => (prefs = p),
     dict: async (w) => (w === 'bring' ? { word: 'bring', mean: '持ってくる' } : null),
     explain: async (x) => (await slow, { word: 'bring up', mean: '切り出す', note: 'メモ', _: (log.push('explain ' + x.word + '｜' + x.line + '｜' + x.ja)) }),
-    save: async (x) => (saved.push(x), { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
+    save: async (x) => (saved.push(x), await slow, { id: 'id' + saved.length }), unsave: async (id) => log.push('unsave ' + id),
     native: (n) => n === 'buzz' || log.push('native ' + n), has: () => false, leave: () => log.push('leave'),
     pick: (s, x) => log.push('pick ' + s + ' ' + (x && x.id)), audio: (x) => log.push('audio ' + x.label), again: () => log.push('again'), rest: (v) => log.push('rest ' + v),
     whoNow: () => how, easy: () => log.push('easy'), easyNow: () => how,
@@ -400,7 +400,7 @@
     ok('見た目', [$('.wrap').classList.contains('box'), prefs.look], [true, 'box']);
     const set = (h) => [...root.querySelectorAll('.set')].find((x) => x.querySelector('h4').textContent === h);
     ok('設定の見出しも、2回押しで拡大しない', [...root.querySelectorAll('.panel *')].filter((e) => !/^(none|manipulation)$/.test(getComputedStyle(e).touchAction)).map((e) => e.tagName), []);
-    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['英語のむずかしさ', 'だれのセリフか', '明るさ', '字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
+    ok('設定の並び', [...root.querySelectorAll('.set h4')].map((x) => x.textContent), ['分からない単語', '英語のむずかしさ', 'だれのセリフか', '明るさ', '字の大きさ', '字の見た目', '字の高さ', '上の段(学ぶ言葉)', '下の段', '声', '効果音の説明', 'サイトのボタンを使う']);
     set('下の段').querySelectorAll('button')[2].click();
     ok('下の段を「なし」に', take(), 'pick b null');
     set('声').querySelectorAll('button')[1].click();
@@ -608,6 +608,11 @@
     [...root.querySelectorAll('.card .w')].find((w) => w.textContent === 'meaning').click();
     await sleep(30);
     ok('もとのセリフの単語も押せる', [take(), $('.card h3').textContent], ["explain meaning｜I've been meaning to tell you something for a while.｜前から言おうと 思ってたんだけど", 'meaning']);
+    btn('もとのセリフに戻る').click();
+    ok('もとのセリフに戻って、ほかの単語も見られる', [take(), $('.card h3').textContent, $('.card .say').textContent.length > 20, T.play], ['', 'もとのセリフ', true, false]);
+    [...root.querySelectorAll('.card .w')].find((w) => w.textContent === 'while').click();
+    await sleep(30);
+    ok('2つめの単語', [$('.card h3').textContent, !!btn('もとのセリフに戻る')], ['while', true]);
     ui.setEasy(null);
     ok('カードを開いているあいだは、差し替えない', la(), '（ジョン）I want to tell you something.元');
     btn('閉じる').click();
@@ -690,6 +695,9 @@
       ok('同じ名字の人が何人もいれば、だれとも言わない', [await about(2, 'Corliss'), await about(14, 'I')], ['', '']);
       ok('Mrs・The・Old・Man は、人の名前と見ない', [await about(8, 'Mrs'), await about(11, 'The'), await about(11, 'Old'), await about(11, 'Man')], ['', '', '', '']);
       ok('1人に決まる名前は、いままでどおり', [await about(5, 'Joanne'), await about(5, 'Hudson')], ['ジョアン', 'ハドソンさん']);
+      ui.setSubs({ ...a, cues: ['Will you come?', 'Will came home.', 'May I sit, May?'].map((t, i) => ({ s: i * 3 + 1, e: i * 3 + 3, t })) }, null);
+      ui.setWho({ cast: [{ n: 1, name: 'ウィル', full: 'Will Baker', who: '', tags: [] }, { n: 2, name: 'メイ', full: 'May Lin', who: '', tags: [] }], at: { '0|0': { c: 1 }, '1|0': { c: 2 }, '2|0': { c: 1 } } });
+      ok('Will you…・May I… は、人の名前と見ない', [await about(2, 'Will'), await about(5, 'Will'), await about(8, 'May')], ['', 'ウィル', '']);
 
       // 指を置いた瞬間に字幕が替わっても、消えた方の単語の意味が出る(見て決めてから指が届くまで、0.2〜0.3秒かかる)
       ui.setSubs({ ...a, cues: [{ s: 1, e: 3, t: 'Dana borrowed the ladder.' }, { s: 3, e: 5, t: 'She never returned it.' }, { s: 8, e: 10, t: 'Typical.' }] }, null);
@@ -725,15 +733,133 @@
       ok('字幕が消えた直後も同じ', [poke(p), ...card1()], ['touch', 'returned', '（デイナ）She never returned it.']);
       shut();
       go(2);
+      await sleep(340);
       lift(root.querySelector('.nm'), false, 0, () => go(3.5));
       ok('名前を押しているあいだに替わっても、その人とそのセリフ', card1(), ['ジョン', '（ジョン）Dana borrowed the ladder.']);
       shut();
+      // 指の下に何が来ていても、消えた方を動かす
+      const late = async (t0, e, t1) => {
+        go(t0);
+        await sleep(340);
+        p = spot(e());
+        go(t1);
+        const what = poke(p);
+        return [what, ...card1()];
+      };
+      const nm = () => root.querySelector('.line.a .nm');
+      const J = '（ジョン）Dana borrowed the ladder.';
+      ok('替わった直後に届いた指は、消えた方の名前', (await late(2, nm, 3.5)).slice(1), ['ジョン', J]);
+      shut();
+      ok('文が消えた直後の名前も', await late(2, nm, 6), ['touch', 'ジョン', J]);
+      // 拾った文のカードを出したまま、もう一度・日本語を見る
+      take();
+      btn('もう一度').click();
+      ok('カードを出したままの「もう一度」は、カードの文', [take(), (go(1.2), la())], ['seek 0.88,play', J]);
+      go(6);
+      await late(2, () => word('ladder'), 3.5);
+      btn('もう一度').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      await sleep(560);
+      btn('もう一度').click();
+      ok('長押しも、カードの文をくり返す', [take().split(',').slice(-2).join(), $('.again').lastChild.textContent], ['seek 0.88,play', 'くり返し中']);
+      // くり返しの折り返しでは、となりの文が一瞬だけ見える。その文の単語とは、取りちがえない
+      go(1.5);
+      await sleep(340);
+      p = spot(word('borrowed'));
+      go(3.05);
+      go(1.02);
+      ok('くり返しの折り返しの直後でも、くり返している文の単語', [poke(p), ...card1()], ['w sel', 'borrowed', J]);
+      shut();
+      btn('もう一度').click();
+      ok('くり返しをやめる', $('.again').lastChild.textContent, 'もう一度');
+      await late(2, () => word('ladder'), 3.5);
+      btn('次の文').click();
+      ok('カードを出したままの「次の文」は、カードの文の次', T.t.toFixed(2), '3.05');
+      ui.tick();
+      // 広告が始まった瞬間に離した指では、何も動かさない
+      go(2);
+      await sleep(340);
+      T.play = true;
+      take();
+      lift(word('ladder'), false, 0, () => ((T.ad = 'ad'), ui.tick()));
+      const inAd = [take(), $('.card').classList.contains('on')];
+      T.ad = '';
+      ui.tick();
+      ok('広告が始まった瞬間に離した指では、広告を止めない', [inAd[0].includes('pause'), inAd[1]], [false, false]);
+      take();
+      // 単語と単語のすき間
+      await sleep(340);
+      const [w1, w2] = [word('borrowed'), word('the')].map((x) => x.getBoundingClientRect());
+      p = [w2.left - (w2.left - w1.right) * 0.3, w2.top + w2.height / 2];
+      ok('単語と単語のすき間を押すと、近いほうの単語', [poke(p), ...card1()], ['touch', 'the', J]);
+      shut();
+      p = [w1.left + 10, w1.top - 30];
+      ok('字から離れた所は、下の広い所', [poke(p), card1()[0]], ['touch', '']);
+      await sleep(300);
+      // 文を保存している途中で単語を押したら、あとから帯を出さない
+      let done = null;
+      slow = new Promise((r) => (done = r));
+      btn('この文を保存').click();
+      lift(word('ladder'), false);
+      done();
+      slow = null;
+      await sleep(60);
+      await calm('.subs', '.card');
+      ok('カードを出しているあいだに保存が終わっても、帯は出さない', [$('.wrap').classList.contains('bars'), $('.line.a').getBoundingClientRect().top >= $('.card').getBoundingClientRect().bottom], [false, true]);
+      shut();
+      // 英だけ: 拾ったカードを出したまま、日本語を見る
+      const JA2 = [{ s: 1, e: 3, t: 'はしごを借りた' }, { s: 3, e: 5, t: '返ってこなかった' }, { s: 8, e: 10, t: 'いつものこと' }];
+      const E2 = ['Dana borrowed the ladder.', 'She never returned it.', 'Typical.'].map((t, i) => ({ ...JA2[i], t }));
+      ui.setSubs({ ...a, cues: E2 }, { ...b, cues: JA2 });
+      $('.seg').children[1].click();
+      await late(2, () => word('ladder'), 3.5);
+      const was1 = lb();
+      btn('日本語を見る').click();
+      const now1 = lb();
+      shut();
+      ui.tick();
+      ok('拾ったカードを出したまま日本語を見ると、その文の日本語。次の文の分は開かない', [was1, now1, la(), lb()], ['', 'はしごを借りた', 'She never returned it.', '']);
+      $('.seg').children[0].click();
+      // 指を置いているあいだに、訳ややさしい英語が届いた
+      go(8.5);
+      await sleep(340);
+      p = spot(word('Typical'));
+      go(12);
+      const held1 = root.elementFromPoint(...p);
+      const one = (n) => held1.dispatchEvent(Object.assign(new Event(n, { bubbles: true, cancelable: true, composed: true }), { touches: [], changedTouches: [{ identifier: 51, target: held1, clientX: p[0], clientY: p[1] }] }));
+      one('touchstart');
+      ui.patch({ ...b, cues: JA2.slice(0, 1) });
+      one('touchend');
+      ok('指を置いているあいだに訳が入れ替わっても、消えた方の単語', card1(), ['Typical', 'Typical.']);
+      shut();
+      go(8.5);
+      lift(word('Typical'), false, 0, () => ui.setEasy({ '0|0': { j: 1, t: 'She never gave back the ladder.' } }));
+      ok('指を置いているあいだにやさしい英語が届いても、同じ単語', card1(), ['Typical', 'Typical.']);
+      shut();
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 3, t: 'Dana borrowed the ladder.' }, { s: 3, e: 5, t: 'She never returned it.' }, { s: 8, e: 10, t: 'Typical.' }] }, null);
+      ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 } } });
+      T.play = true;
       go(2);
       go(4);
       await sleep(340);
       lift(word('returned'), false);
       ok('替わってしばらくしてからの指は、いまの字幕の単語', card1(), ['returned', '（デイナ）She never returned it.']);
       shut();
+      // 帯がしまわれて字幕が下がった直後の指は、前の場所の単語
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 9, t: 'Dana borrowed the old ladder from\nsomebody who never returned it.' }] }, { ...b, cues: [{ s: 1, e: 9, t: 'はしごを借りた' }] });
+      ui.setWho({ cast, at: {} });
+      go(4);
+      if (!$('.wrap').classList.contains('bars')) tap(480, 60), await sleep(300);
+      await sleep(300);
+      p = spot(word('borrowed'));
+      tap(480, 60); // 帯をしまう
+      await sleep(330);
+      ok('帯がしまわれて字幕が動いた直後でも、前の場所の単語', [$('.wrap').classList.contains('bars'), Math.abs(spot(word('borrowed'))[1] - p[1]) > 20, (poke(p), card1()[0])], [false, true, 'borrowed']);
+      shut();
+      // 日本語の段には、押せる単語が無い。下の広い所を押したのと同じにする
+      await sleep(400);
+      ok('日本語の段を押すと、下の広い所に届く', root.elementFromPoint(...spot($('.line.b'))).className, 'touch');
+      ui.setSubs({ ...a, cues: [{ s: 1, e: 3, t: 'Dana borrowed the ladder.' }, { s: 3, e: 5, t: 'She never returned it.' }, { s: 8, e: 10, t: 'Typical.' }] }, null);
+      ui.setWho({ cast, at: { '0|0': { c: 1 }, '1|0': { c: 2 } } });
       go(4);
       p = spot(word('returned'));
       go(6);
@@ -819,7 +945,7 @@
     how = '(いまの様子)';
 
     // 単語の案内は、まだ押したことが無い人にだけ
-    const U2 = FutaUI(ad, { ...env, prefs: () => ({ hint: 0 }), savePrefs: (p) => log.push('hint ' + p.hint) });
+    const U2 = FutaUI(ad, { ...env, prefs: () => ({ hint: 3 }), savePrefs: (p) => log.push('hint ' + p.hint + ' ' + p.tips) });
     T.t = 0.2;
     U2.setSubs(a, b);
     U2.open();
@@ -828,9 +954,34 @@
     T.t = 2;
     U2.tick();
     U2.tick();
-    ok('単語の案内は1回だけ', [take(), U2.host.shadowRoot.querySelector('.toast').textContent], ['hint 1', '字幕の単語を押すと、意味が出ます']);
+    const r2 = U2.host.shadowRoot;
+    const t2 = () => (r2.querySelector('.toast').classList.contains('on') ? r2.querySelector('.toast').textContent : '');
+    ok('単語の案内は1回だけ(前に3回出していても、押したことが無ければ出す)', [take(), t2()], ['hint 3 1', '英語の字幕の単語を押すと、意味が出ます']);
+    // 案内を読んで指を伸ばすあいだは、字幕を動かさない。急がない知らせは、そのあとに
+    U2.say('（名前）は、あとで出ます', 700);
+    const y2 = r2.querySelector('.line.a .w').getBoundingClientRect().top;
+    await sleep(3700);
+    U2.tick();
+    ok('案内のあいだは、帯をしまわず、字幕も動かない', [r2.querySelector('.wrap').classList.contains('bars'), Math.abs(r2.querySelector('.line.a .w').getBoundingClientRect().top - y2) < 1, t2()], [true, true, '英語の字幕の単語を押すと、意味が出ます']);
+    await sleep(2800);
+    U2.tick();
+    ok('案内が消えてから、次の知らせ', t2(), '（名前）は、あとで出ます');
+    await sleep(800);
+    ok('知らせも消える', t2(), '');
+    take();
     U2.host.shadowRoot.querySelector('.w').click();
-    ok('押したら、もう案内しない', take().split(',').pop(), 'hint 9');
+    ok('押したら、もう案内しない', take().split(',').pop(), 'hint 9 1');
+    // 出さないとき: きょうもう出した・日本語だけで見ている
+    for (const [name, p] of [['同じ日に2度は出さない', { hint: 1, tips: 1, tipDay: new Date().toDateString() }], ['日本語だけのときは出さない(押せる単語が無い)', { mode: 'b' }], ['10日出しても押さない人には、もう出さない', { tips: 10 }]]) {
+      const U3 = FutaUI(ad, { ...env, prefs: () => p, savePrefs: () => log.push('案内') });
+      U3.setSubs(a, b);
+      U3.open();
+      take();
+      U3.tick();
+      ok(name, take(), '');
+      U3.close();
+      U3.host.remove();
+    }
     U2.destroy();
     take();
 

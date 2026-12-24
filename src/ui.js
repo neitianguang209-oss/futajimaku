@@ -59,9 +59,9 @@
   // 少し長めに押すと、touchend で止めたはずの click が、あとから届くことがある(iOS 27 で確かめた。離して 0.02〜2.5秒後)。
   // そのままだと2回押したことになり、くり返しや意味のカードがすぐ消える。次に指を置くまでに届いた物は、もう動かした分の残りなので捨てる
   let done = -1e9; // 指を離した知らせで、最後に動かしたとき
-  const fresh = () => (done = -1e9);
-  addEventListener('touchstart', fresh, { capture: true, passive: true });
-  addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && fresh(), true);
+  const anew = () => (done = -1e9);
+  addEventListener('touchstart', anew, { capture: true, passive: true });
+  addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && anew(), true);
   for (const n of ['mousedown', 'mouseup', 'click']) {
     addEventListener(n, (e) => {
       if (!e.detail || performance.now() - done > 5000) return; // detail が 0 なのは、キーボード・読み上げ・台本が押した物
@@ -69,6 +69,8 @@
       e.preventDefault();
     }, true);
   }
+  // 指を置いた所から、押したとは言えないほど動いたか
+  const slid = (p, s) => Math.hypot(p.clientX - s.x, p.clientY - s.y) > Math.max(10, innerWidth * 0.018);
   function onPress(b, f) {
     let d = null; // 指を置いた所
     b.addEventListener('click', (e) => (e.stopPropagation(), f(e)));
@@ -81,7 +83,7 @@
       const p = e.changedTouches[0];
       const s = d;
       d = null;
-      if (!s || s.id !== p.identifier || !e.cancelable || Math.hypot(p.clientX - s.x, p.clientY - s.y) > Math.max(10, innerWidth * 0.018)) return;
+      if (!s || s.id !== p.identifier || !e.cancelable || slid(p, s)) return;
       if (s.flow || (s.box && Math.abs(s.box.scrollTop - s.top) > 1)) return; // 流れているのを止めただけ・送っただけ
       e.preventDefault(); // ふつうは、これでこのあとの click が来なくなる
       done = performance.now();
@@ -150,8 +152,9 @@ svg .f { fill: currentColor; }
 .subs { position: absolute; left: calc(var(--l) + 8px); right: calc(var(--r) + 8px); bottom: calc(var(--b) + var(--lift, 0px)); display: flex; flex-direction: column; align-items: center; gap: .18em;
   font-size: calc(var(--fs) * var(--k)); text-align: center; pointer-events: none; transition: bottom .22s ease; }
 .bars .subs { bottom: max(calc(var(--b) + 58px), calc(var(--b) + var(--lift, 0px))); }
-.line { max-width: min(100%, 34em); line-height: 1.34; font-weight: 700; text-wrap: balance; white-space: pre-line; pointer-events: auto; padding: .02em .3em; }
+.line { max-width: min(100%, 34em); line-height: 1.34; font-weight: 700; text-wrap: balance; white-space: pre-line; padding: .02em .3em; }
 .line.b { font-size: .84em; font-weight: 600; line-height: 1.38; max-width: min(100%, 38em); }
+.w, .nm, .was { pointer-events: auto; }
 .line:empty { display: none; }
 .edge .line { text-shadow: 0 0 .1em #000, 0 0 .16em #000, .055em .055em .03em #000, -.055em .055em .03em #000, .055em -.055em .03em #000, -.055em -.055em .03em #000, 0 .08em .2em rgba(0,0,0,.9); }
 .box .line .in { background: rgba(0,0,0,.74); padding: .1em .42em .12em; border-radius: .18em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
@@ -259,7 +262,7 @@ svg .f { fill: currentColor; }
 .pp p { font-size: 13.5px; opacity: .86; margin: 1px 0 0; }
 
 /* 知らせ */
-.toast { position: absolute; top: calc(var(--t) + 50px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.78); border-radius: 12px; padding: 9px 16px; font-size: 14px; font-weight: 700; line-height: 1.45; max-width: 80%; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.toast { position: absolute; top: calc(var(--t) + 50px); left: 50%; transform: translateX(-50%); background: rgba(0,0,0,.78); border-radius: 12px; padding: 9px 16px; font-size: 14px; font-weight: 700; line-height: 1.45; width: max-content; max-width: 80%; text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }
 .toast.on { opacity: 1; }
 .extra { position: absolute; right: var(--r); top: calc(var(--t) + 58px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .pan .extra, .pan .side.right { display: none; }
@@ -271,6 +274,7 @@ svg .f { fill: currentColor; }
   .subs, .bars .subs { top: calc(50% + 29vw); bottom: auto; }
   .side { bottom: calc(var(--b) + 66px); }
   .extra { top: calc(var(--t) + 96px); }
+  .toast { top: calc(var(--t) + 104px); max-width: 92%; }
   .top { flex-wrap: wrap; row-gap: 2px; }
   .top .name { flex: 1 1 96px; }
   .top .seg { order: 9; margin: 0 auto; }
@@ -290,8 +294,9 @@ svg .f { fill: currentColor; }
   // ページ全体を縮めて表示するサイトでも、ボタンや字が小さくならないように、px で決めた大きさは --z 倍にする
   const SHEET = CSS.replace(/(^|[\s(:,])(-?\d*\.?\d+)px/g, (m, a, n) => a + (+n ? 'calc(' + n + 'px*var(--z,1))' : '0px'));
 
-  // who=だれのセリフかを出す、easy=英語のむずかしさ(0 そのまま・1 高校・2 中学)、light=明るさ(アプリが覚えないときだけ使う)、hint=単語の案内を出した回数
-  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1, who: true, easy: 0, light: 'auto', hint: 0 };
+  // who=だれのセリフかを出す、easy=英語のむずかしさ(0 そのまま・1 高校・2 中学)、light=明るさ(アプリが覚えないときだけ使う)、
+  // hint=9 なら、単語を押したことがある。tips・tipDay=単語の案内を出した日の数と、最後の日
+  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1, who: true, easy: 0, light: 'auto', hint: 0, tips: 0, tipDay: '' };
   const SIZES = [
     [0.86, '小'],
     [1, '中'],
@@ -372,26 +377,48 @@ svg .f { fill: currentColor; }
     panel.addEventListener('touchstart', () => (swept = performance.now() - flowed < 200), { passive: true, capture: true });
     panel.addEventListener('touchmove', () => (swept = true), { passive: true, capture: true });
     panel.addEventListener('scroll', () => swept && (flowed = performance.now()), { passive: true, capture: true });
-    const land = (p) => (aim = missed(p.clientX, p.clientY));
-    wrap.addEventListener('touchstart', (e) => land(e.changedTouches[0]), { passive: true, capture: true });
-    wrap.addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && land(e), true);
+    let from = null; // 指を置いた所
+    function land(p, t) {
+      from = { id: p.identifier, x: p.clientX, y: p.clientY };
+      // 設定・一覧と、いつも出ている丸いボタンは、そのまま押せる
+      aim = panel.classList.contains('on') || left.contains(t) || right.contains(t) ? null : missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
+    }
+    wrap.addEventListener('touchstart', (e) => land(e.changedTouches[0], e.target), { passive: true, capture: true });
+    wrap.addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && land(e, e.target), true);
+    // ねらった物が決まっていれば、指の下にあるのが何でも(次の人の名前・日本語の段・出たばかりのボタン)、そちらを動かす
+    wrap.addEventListener('touchend', (e) => {
+      const p = e.changedTouches[0];
+      const stale = rest && !note.contains(e.target); // 指を置いているあいだに、広告などで引っ込んだ
+      if (!stale && (!aim || !from || from.id !== p.identifier || !e.cancelable || slid(p, from))) return;
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      done = performance.now();
+      down = null;
+      if (stale) aim = null;
+      else hit();
+    }, { passive: false, capture: true });
 
     /* ----- 知らせ ----- */
     let toastT = 0;
-    function toast(s, ms) {
+    let until = 0; // いまの知らせが消えるとき
+    function toast(s, ms = 1300) {
       put(toastEl, s);
       toastEl.classList.add('on');
       clearTimeout(toastT);
-      toastT = setTimeout(() => toastEl.classList.remove('on'), ms || 1300);
+      until = performance.now() + ms;
+      toastT = setTimeout(() => toastEl.classList.remove('on'), ms);
     }
+    const notes = []; // 急がない知らせ。流れているときに、ほかの知らせやカードが無くなってから、順に出す
     const buzz = () => env.native && env.native('buzz');
 
     /* ----- 帯の出し入れ ----- */
     let barT = 0;
-    function bars(show, keep) {
+    function bars(show, keep, ms = 3200) {
+      if (show && sel) return; // カードを出しているあいだは出さない(字幕が上がって、カードの下に隠れる)
+      if (show !== barsOn()) keepOld(); // 字幕の高さが変わる。もう指を伸ばしているかもしれない
       wrap.classList.toggle('bars', show);
       clearTimeout(barT);
-      if (show && !keep) barT = setTimeout(() => ad.playing() && bars(false), 3200);
+      if (show && !keep) barT = setTimeout(() => ad.playing() && bars(false), ms);
       if (show) paintBar();
     }
     const barsOn = () => wrap.classList.contains('bars');
@@ -452,17 +479,23 @@ svg .f { fill: currentColor; }
       put(tAgain, 'もう一度');
     }
 
+    // いまの時刻。カードを出しているあいだは、その文の中の時刻(押した瞬間に、動画が次の文へ進んでいることがある)
+    function timeNow() {
+      const t = ad.time();
+      const k = sel && A[sel.i] ? us.indexOf(unitOf(sel.i)) : -1;
+      return k < 0 ? t : Math.max(us[k].s, Math.min(t, us[k].e - 0.2, us[k + 1] ? us[k + 1].s - 0.2 : t));
+    }
     // もう一度: 1回押すと今の文の頭から。聞いている途中でもう1回押すと、その文だけゆっくり。続けて素早く押すと1つ前の文へ
     function again() {
       buzz();
       wake();
+      const t = timeNow();
       closeWord(!!(loop && loop.ever)); // くり返しをやめるときは、流れていたなら続きから
       if (!us.length) {
         ad.seek(Math.max(0, ad.time() - 5));
         ad.play();
         return toast('5秒戻る');
       }
-      const t = ad.time();
       const now = performance.now();
       let u;
       let slow = false;
@@ -499,7 +532,7 @@ svg .f { fill: currentColor; }
       held = false;
       clearTimeout(holdT);
       holdT = setTimeout(() => {
-        const u = us.length ? (loop ? loop.u : C.backTo(us, ad.time(), false)) : null;
+        const u = us.length ? (loop ? loop.u : C.backTo(us, timeNow(), false)) : null;
         if (!u) return;
         held = true;
         buzz();
@@ -511,9 +544,9 @@ svg .f { fill: currentColor; }
     for (const n of ['pointerup', 'pointercancel', 'pointerleave']) bAgain.addEventListener(n, () => clearTimeout(holdT));
 
     function step(d) {
+      const t = timeNow();
       endLoop();
       closeWord(false);
-      const t = ad.time();
       if (!us.length) return ad.seek(Math.max(0, t + d * 5));
       const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, t);
       if (u) ad.seek(Math.max(0, u.s + (ad.playing() ? -0.1 : 0.05))); // 止めたまま送るときは、その文がすぐ読める所へ
@@ -548,10 +581,9 @@ svg .f { fill: currentColor; }
     mouse('pointerup', (e) => release(e, e.timeStamp));
     mouse('pointercancel', drop1);
     function tap(px, t) {
+      if (aim) return hit();
       if (panel.classList.contains('on')) return closePanel();
       if (card.classList.contains('on')) return closeWord(true);
-      const late = theWord(null);
-      if (late) return pickWord(late);
       const w = touch.getBoundingClientRect();
       const x = (px - w.left) / w.width;
       const twice = since(last, t) < 340 && Math.abs(px - last.x) < 80 * zoom;
@@ -634,21 +666,25 @@ svg .f { fill: currentColor; }
         } else endLoop();
       }
       if (hold && (performance.now() > hold.until || C.at(A, t).length || C.at(B, t).length)) hold = null;
-      cur = hold || C.show(A, B, link, t);
+      cur = sel && drawn.a.includes(sel.i) ? drawn : hold || C.show(A, B, link, t); // カードを出しているあいだは、その文のまま
       paint();
-      if (tip && cur.a.length && ad.playing()) {
+      if (tip && P.mode !== 'b' && cur.a.length && ad.playing()) {
         tip = false;
-        P.hint = (P.hint || 0) + 1;
+        P.tips = (P.tips || 0) + 1;
+        P.tipDay = today;
         keep();
-        toast('字幕の単語を押すと、意味が出ます', 3200);
-      }
+        toast(long(info.a && info.a.lang) + 'の字幕の単語を押すと、意味が出ます', 6000);
+        if (barsOn()) bars(true, false, 6200); // 読んで指を伸ばすまで、字幕を動かさない
+      } else if (notes.length && !sel && ad.playing() && !panel.classList.contains('on') && performance.now() > until + 300) toast(...notes.shift());
       if (barsOn() && drag == null) paintBar();
       else paintPlay();
       if (listRows && panel.classList.contains('on')) markList(t);
       if (++ticks % 8 === 0) paintExtra();
     }
     let ticks = 0;
-    let tip = !!env.explain && (P.hint || 0) < 3;
+    // 単語の案内は、一度も押したことが無い人にだけ、1日に1回(10日まで)
+    const today = new Date().toDateString();
+    let tip = !!env.explain && (P.hint || 0) < 9 && P.tipDay !== today && (P.tips || 0) < 10;
 
     function paint() {
       const open = P.mode !== 'a' || !A.length || opened();
@@ -657,7 +693,7 @@ svg .f { fill: currentColor; }
       shown = key;
       if (sel && !(cur.a.length && cur.a.includes(sel.i))) return; // 単語を見ているあいだは、その文を出したままにする
       keepOld();
-      drawn = cur;
+      drawn = { a: cur.a, b: cur.b, A, B };
       line(la, P.mode === 'b' && B.length ? [] : cur.a, A, info.a && info.a.lang, true);
       const showB = open && cur.b.length;
       line(lb, showB ? cur.b : [], B, info.b && info.b.lang, false);
@@ -665,41 +701,70 @@ svg .f { fill: currentColor; }
       subs.classList.toggle('just', !!hold);
       if (sel) mark();
     }
-    // 人の指は、決めてから0.2〜0.3秒おくれて届く。そのあいだに字幕が替わっていたら、消えた方の単語を押したことにする
-    let drawn = { a: [], b: [] }; // いま描いてある文
-    let gone = null; // 消えたばかりの文と、その単語の場所 { at, a, b, ws, rs }
-    let aim = null; // 指を置いた所にあった、消えたばかりの単語 { w, g }
+    /* ----- 字幕の中の、押せる物(単語・名前・「元」) ----- */
+    // 人の指は、決めてから0.2〜0.3秒おくれて届く。そのあいだに字幕が替わったり動いたりしていたら、消えた方を押したことにする
+    let drawn = { a: [], b: [], A, B }; // いま描いてある文と、その番号がさす字幕
+    const acts = new WeakMap(); // 押せる物 → 押したときの動き
+    let gone = null; // 替わる前にあった、押せる物とその場所 { at, es, rs }
+    let aim = null; // 指を置いた所からみて、ねらっていた物の動き
+    const TAPS = '.w, .nm, .was';
+    function tappable(e, f) {
+      acts.set(e, f);
+      onPress(e, () => hit(f));
+      return e;
+    }
+    function hit(f) {
+      const g = aim || f;
+      aim = null;
+      if (g && !rest) g();
+    }
     function keepOld() {
-      const ws = sel ? [] : words.filter((x) => x.w);
-      if (ws.length) gone = { at: performance.now(), a: drawn.a, b: drawn.b, ws, rs: ws.map((x) => x.el.getBoundingClientRect()) };
+      // 入れ替える前の字幕と、くり返しの折り返しで一瞬だけ見えるとなりの文は、覚えない
+      if (sel || drawn.A !== A || (loop && !drawn.a.some((i) => i >= loop.u.i && i <= loop.u.j))) return;
+      const es = [...subs.querySelectorAll(TAPS)];
+      if (es.length) gone = { at: performance.now(), es, rs: es.map((e) => e.getBoundingClientRect()) };
     }
     function missed(x, y) {
       if (!gone || sel || performance.now() - gone.at > 300) return null;
-      const k = gone.rs.findIndex((r) => r.width && x >= r.left - 2 && x <= r.right + 2 && y >= r.top && y <= r.bottom);
-      return k < 0 ? null : { w: gone.ws[k], g: gone };
+      // 重なっている所は、あとから描いた方が上
+      for (let k = gone.es.length - 1; k >= 0; k--) {
+        const r = gone.rs[k];
+        if (r.width && x >= r.left - 2 && x <= r.right + 2 && y >= r.top && y <= r.bottom) return acts.get(gone.es[k]);
+      }
+      return null;
     }
-    // i の文がもう消えていたら、出し直す
-    function bring(i, g = gone) {
-      if (drawn.a.includes(i) || !g || !g.a.includes(i) || !A[i]) return;
-      cur = { a: g.a, b: g.b };
+    // 単語と単語のすき間や、字のすぐ外を押したときは、いちばん近い物
+    function near(x, y) {
+      let best = 8 * zoom;
+      let f = null;
+      for (const e of subs.querySelectorAll(TAPS)) {
+        for (const r of e.getClientRects()) {
+          const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+          if (r.width && d < best) [best, f] = [d, acts.get(e)];
+        }
+      }
+      return f;
+    }
+    // i の文がもう消えていたら、そのとき出ていた形(g)で出し直す
+    const linked = (is) => [...new Set(is.flatMap((i) => link.ab[i] || []))];
+    function bring(i, g) {
+      if (drawn.a.includes(i) || !g || g.A !== A || !g.a.includes(i)) return;
+      cur = { a: g.a, b: g.B === B ? g.b : linked(g.a) };
       shown = '';
       paint();
     }
-    // 押された単語(押す直前や、押しているあいだに消えていたら、その文を出し直してから、同じ単語)
-    function theWord(me) {
-      const a = aim;
-      aim = null;
-      const old = a || (me && words[me.n] !== me && gone && gone.ws.includes(me) ? { w: me, g: gone } : null);
-      if (!old) return me && words[me.n] === me ? me : null;
-      const k = old.g.ws.filter((x) => x.i === old.w.i).indexOf(old.w);
-      const same1 = () => words.filter((x) => x.w && x.i === old.w.i)[k];
-      if (!same1()) bring(old.w.i, old.g);
-      const w = same1();
-      return w && w.t === old.w.t ? w : me && words[me.n] === me ? me : null;
+    // 単語を押した。もう消えていたら、その文を出し直してから、同じ単語
+    function pressWord(w) {
+      const twin = () => words.filter((x) => x.w && x.i === w.i)[w.k];
+      if (words[w.n] !== w && !twin()) bring(w.i, w.g);
+      const x = words[w.n] === w ? w : twin();
+      const y = x && x.t === w.t ? x : words.find((z) => z.w && z.t === w.t);
+      if (y) pickWord(y);
     }
     // 1段ぶんの字を並べる。上の段は、語ごとに押せるようにする
     let words = [];
     function line(box, idx, cues, lang, tap) {
+      const g = drawn;
       const inn = el('span', 'in');
       if (tap) words = [];
       const put = (i, t) => {
@@ -721,15 +786,17 @@ svg .f { fill: currentColor; }
             continue;
           }
           const s = el('span', 'w', k.t);
-          const me = { i, t: k.t, w: true, el: s, n: words.length };
+          // n=何番めの字か、k=その文の何番めの単語か、g=いっしょに出ていた文
+          const me = { i, t: k.t, w: true, el: s, n: words.length, k: words.filter((y) => y.w && y.i === i).length, g };
           words.push(me);
-          onPress(s, () => {
-            const w = theWord(me);
-            if (w) pickWord(w);
-          });
-          inn.append(s);
+          inn.append(tappable(s, () => pressWord(me)));
         }
-        if (x.was) inn.append(button('was', 'もとのセリフを見る', () => openWas(i, x), '元'));
+        if (x.was) {
+          const b = el('button', 'was', '元');
+          b.type = 'button';
+          b.setAttribute('aria-label', 'もとのセリフを見る');
+          inn.append(tappable(b, () => openWas(i, x, g)));
+        }
       });
       box.replaceChildren(...(idx.length ? [el('div', 'leaf', inn)] : []));
     }
@@ -778,8 +845,8 @@ svg .f { fill: currentColor; }
     function nameTag(p, i) {
       const e = el('span', 'nm', '（' + p.name + (p.q ? '？' : '') + '）');
       if (p.c) e.style.setProperty('--c', p.c);
-      onPress(e, () => openWho(p, i));
-      return e;
+      const g = drawn;
+      return tappable(e, () => openWho(p, i, g));
     }
 
     // 隠している日本語を見る。もうセリフが消えていたら、直前の文を英語といっしょに出し直す
@@ -844,8 +911,8 @@ svg .f { fill: currentColor; }
       words.forEach((x) => x.el && x.el.classList.toggle('sel', x.n >= sel.from && x.n <= sel.to));
       placeCard();
     }
-    // was=もとのセリフのカードで押したときの、もとのセリフ
-    async function openWord(text, was) {
+    // was=もとのセリフのカードで押したときの、もとのセリフ。home=そのカードに戻る
+    async function openWord(text, was, home) {
       const my = ++seq;
       const lang = base(info.a && info.a.lang);
       const u = unitOf(sel.i);
@@ -858,8 +925,9 @@ svg .f { fill: currentColor; }
       const here = el('p', 'h wait', '考えています…');
       const kids = [el('div', 'hd', h, button('ib', '発音を聞く', () => speak(text, info.a && info.a.lang), icon('sound')), env.native && env.has && env.has('book') ? button('ib', '辞書', () => env.native('book', { word: text }), icon('book')) : null, star, button('ib', '閉じる', () => closeWord(true), icon('close'))), quick];
       if (env.explain) kids.push(here);
-      const man = named1(text);
+      const man = named1(text, item.line);
       if (man) kids.push(person(man));
+      if (home) kids.push(el('div', 'opts', button('', 'もとのセリフに戻る', home, 'もとのセリフに戻る')));
       card.replaceChildren(...kids);
       bars(false);
       placeCard();
@@ -902,8 +970,8 @@ svg .f { fill: currentColor; }
       card.classList.add('on');
     }
     // 名前を押した: どんな人か
-    function openWho(p, i) {
-      bring(i);
+    function openWho(p, i, g) {
+      bring(i, g);
       sel = { was: stop(), i: i === undefined ? -1 : i, from: -1, to: -1 };
       const x = p.p;
       openCard(
@@ -915,15 +983,15 @@ svg .f { fill: currentColor; }
       );
     }
     // 「元」を押した: やさしくする前のセリフ。ここの単語も押せる
-    function openWas(i, x) {
-      bring(i);
+    function openWas(i, x, g) {
+      bring(i, g);
       sel = { was: stop(), i, from: -1, to: -1 };
       const say = el('p', 'say');
       for (const k of C.tokens(x.was, info.a && info.a.lang)) {
         if (!k.w) say.append(k.t);
         else {
           const w = el('span', 'w', k.t);
-          onPress(w, () => (buzz(), openWord(k.t, x.was)));
+          onPress(w, () => (buzz(), openWord(k.t, x.was, () => openWas(i, x))));
           say.append(w);
         }
       }
@@ -1062,6 +1130,7 @@ svg .f { fill: currentColor; }
         box.querySelector('.opts').append(all);
         return box;
       };
+      if (env.explain && A.length) body.append(el('div', 'set', el('h4', '', '分からない単語'), el('p', '', long(info.a.lang) + 'の字幕の単語を押すと、止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます。')));
       if (env.easy && base(info.a && info.a.lang) === 'en') {
         body.append(choices('英語のむずかしさ', [[0, 'そのまま'], [1, '高校くらい'], [2, '中学くらい']], P.easy, (v) => {
           set('easy', v);
@@ -1138,10 +1207,11 @@ svg .f { fill: currentColor; }
     // 出すのは、もう話した人だけにする(先の話が分からないように)
     const ANYONE = /^(?:the|a|an|and|of|i|old|young|little|big|man|men|woman|women|boy|girl|guy|sir|mr|mrs|ms|miss)$/i;
     const TITLE = /^(?:[a-z]|i{2,3}|iv|jr|sr|dr|lady|lord|madam|captain|detective|officer|agent|sergeant|professor|doctor|nurse|father|mother|sister|brother|uncle|aunt|king|queen|prince|princess|van|von|de|da|la|le|el)$/i;
-    function named1(text) {
+    function named1(text, line) {
       const w = text.replace(/['’]s$/i, '');
       const k = same(w);
       if (!k || !W || !P.who || !/^\p{Lu}/u.test(text) || ANYONE.test(w)) return null;
+      if (/^(Will|May)$/.test(w) && new RegExp('\\b' + w + '\\s+(?:I|you|he|she|it|we|they|there|the|this|that|these|those|my|your|his|her|our|their|any|some|all|be|not)\\b').test(line)) return null; // Will you…?・May I…?
       const at = (f) => W.cast.filter((p) => f(p).some((z) => same(z) === k));
       const xs = at((p) => [p.name, p.full, ...(p.tags || [])]);
       const ys = xs.length ? xs : TITLE.test(w) ? [] : at((p) => (p.full || '').split(/[\s・·]+/));
@@ -1375,6 +1445,7 @@ svg .f { fill: currentColor; }
         if (s >= 0) peeked = find(A, s);
         if (l) loop.u = us[find(us, l.s)] || l;
         hold = gone = aim = null;
+        words = [];
         shown = '';
         fresh();
         if (listRows) openList(true);
@@ -1430,6 +1501,7 @@ svg .f { fill: currentColor; }
         host.remove();
       },
       toast,
+      say: (s, ms = 5000) => notes.push([s, ms]), // 急がない知らせ
       again,
       peek,
       step,

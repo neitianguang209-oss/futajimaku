@@ -2,7 +2,7 @@
 消し残しがあると、動かすとき(new Function)に文法の間違いとして止まるので、気づける。"""
 import re
 
-ONE = r'(?:Read<T>|string|number|boolean|any|unknown|void|T|Person|Ask|Mark|Line|Request|Response|AbortSignal)'
+ONE = r'(?:Read<T>|string|number|boolean|any|unknown|void|T|Person|Ask|Marks?|Line|Request|Response|AbortSignal)'
 BOX = r'(?:Promise|Record|Map)<(?:[^<>()]|<(?:[^<>()]|<[^<>()]*>)*>)*>'
 OBJ = r'\{\s*\w+\??:\s*(?:%s|%s)(?:\[\])*(?:\s*[;,]\s*\w+\??:\s*(?:%s|%s)(?:\[\])*)*;?\s*\}' % (ONE, BOX, ONE, BOX)
 ATOM = r'(?:%s|%s|%s|\((?:%s|\s\|\s)+\))(?:\[\])*' % (BOX, OBJ, ONE, ONE)
@@ -33,5 +33,5 @@ if __name__ == '__main__':
     out = strip(io.open(sys.argv[1], encoding='utf-8').read())
     io.open(sys.argv[2], 'w', encoding='utf-8', newline='\n').write(out)
     for i, l in enumerate(out.split('\n'), 1):
-        if re.search(r':\s*(string|number|any|unknown|boolean|void|Person|Ask|Mark|Line|T|Promise|Record|Map)\b', l):
+        if re.search(r':\s*(string|number|any|unknown|boolean|void|Person|Ask|Marks?|Line|T|Promise|Record|Map)\b', l):
             print('残り', i, l[:170])

@@ -110,6 +110,9 @@ async function call(model: string, key: string, q: Ask, signal: AbortSignal, onT
   }
 }
 
+// 終わり方が「中身を理由に断られた」か(混んでいる・長すぎるのではなく)。同じ頼みは、くり返しても同じになる
+const refusal = (fin: string) => !!fin && !/^(STOP|error|MAX_TOKENS)/.test(fin);
+
 /* ---------- 押した言葉の意味 ---------- */
 
 const EXPLAIN = [
@@ -124,7 +127,8 @@ const EXPLAIN = [
 const cut = (v: unknown, n: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
 // 小さいモデルに頼む。遅いときは、待ったままもう1つにも頼み、先に答えたほうを使う。
-// spare=回数の少ない大きいモデル。遅いだけのときは頼まず、小さいモデルが全部だめだったときにだけ使う
+// spare=回数の少ない大きいモデル。少し遅いだけのときは頼まず、小さいモデルが全部だめだったときと、
+// 待てる時間の半分をすぎても、どれからも答えが来ないときにだけ使う
 async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: number, spare: string[] = []) {
   const { key } = await gemini();
   const list = [...FAST, FAST[0]];
@@ -133,20 +137,29 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
   const why: string[] = [];
   let i = 0;
   let live = 0;
+  let upto = list.length; // 返事を待っているあいだにも頼んでよい所まで
   // deno-lint-ignore no-explicit-any
   return await new Promise<any>((resolve, reject) => {
     const end = setTimeout(() => fail('時間切れ'), limit);
+    const half = setTimeout(() => {
+      if (upto === models.length) return;
+      upto = models.length;
+      i = Math.max(i, list.length);
+      start();
+    }, limit * 0.55);
     let timer = 0;
-    const fail = (s: string) => {
-      clearTimeout(end);
-      clearTimeout(timer);
+    const stop = () => {
+      for (const t of [end, half, timer]) clearTimeout(t);
       ctrl.abort();
+    };
+    const fail = (s: string) => {
+      stop();
       console.log('ai:', why.join(' | '), s);
       reject(new Error(/429|503/.test(why.join(' ')) ? 'AI が混み合っています' : 'いまは AI につながりません'));
     };
     const start = () => {
       clearTimeout(timer);
-      if (i >= (live ? list : models).length) {
+      if (i >= (live ? upto : models.length)) {
         if (!live) fail('ぜんぶだめ');
         return;
       }
@@ -157,9 +170,7 @@ async function fastest(q: Ask, ok: (s: string) => unknown, wait: number, limit: 
         .then(() => {
           const v = ok(out);
           if (!v) throw new Error(`${model} 読めない答え`);
-          clearTimeout(end);
-          clearTimeout(timer);
-          ctrl.abort();
+          stop();
           resolve(v);
         })
         .catch((e) => {
@@ -213,7 +224,7 @@ async function explain(b: any) {
       return one?.mean ? { word: cut(one.word, 80) || word, mean: cut(one.mean, 80), note: cut(one.note, 160) } : null;
     },
     2200,
-    14000,
+    15_000, // アプリは18秒で待つのをやめる
     [BIG[0]],
   );
   await db.from('futa_cache').upsert({ key: ck, data: r, at: new Date().toISOString() });
@@ -234,66 +245,103 @@ const YAKU = [
 
 type Line = { i: number; ja: string };
 
+// 訳を、できた順に emit へ渡す。返すのは終わり方: error=できなかった、no=AI が中身を理由に訳さなかった(くり返し頼んでも同じ)
 // deno-lint-ignore no-explicit-any
-async function yaku(b: any, emit: (o: Line) => void) {
+async function yaku(b: any, emit: (o: Line) => void): Promise<{ error?: string; no?: number }> {
   const lines: string[] = (Array.isArray(b.lines) ? b.lines : []).slice(0, 80).map((x: unknown) => cut(x, 400));
-  if (!lines.length) return '';
+  if (!lines.length) return {};
   const before = (Array.isArray(b.before) ? b.before : []).slice(-6).map((x: unknown) => cut(x, 300));
   const title = cut(b.title, 160);
   const ck = 'ya1:' + (await sha256([cut(b.lang, 8), title, lines.join('\n')].join('|'))).slice(0, 40);
-  const { data } = await db.from('futa_cache').select('data').eq('key', ck).maybeSingle();
-  if (Array.isArray(data?.data)) {
-    data.data.forEach((ja: string, i: number) => ja && emit({ i, ja }));
-    return '';
+  const had = await cached(ck);
+  if (Array.isArray(had) || had?.until > Date.now()) {
+    const xs: string[] = had.ja || had;
+    xs.forEach((ja: string, i: number) => ja && emit({ i, ja }));
+    return xs.some(Boolean) ? {} : { no: 1 };
   }
   const { key, models } = await gemini();
   const got: string[] = lines.map(() => '');
   const why: string[] = [];
-  let ended = 0; // 最後まで書き終えた回数
-  for (const model of [...models.slice(0, 2), ...models]) {
-    const left = lines.map((_, i) => i).filter((i) => lines[i] && !got[i]);
-    if (!left.length) break;
+  const end = Date.now() + 70_000; // アプリは90秒で待つのをやめるので、その前に、できた分を返す
+  const order = [...models.slice(0, 2), ...models];
+  // 頼む行のまとまり。n=最後まで書き終えたのに、抜けた行があった回数
+  const parts = [{ is: lines.map((_, i) => i).filter((i) => lines[i]), n: 0 }];
+  let shut = 0; // 断られて、あきらめた行の数
+  let no = 0; // 断られた回数
+  let k = 0;
+  while (parts.length && k < order.length && no < 10 && end - Date.now() > 8000) {
+    const p = parts[0];
+    const model = no ? FAST[(k + no) % 2] : order[k]; // 断られた所は何度か頼むことになるので、回数の多い小さいモデルにだけ
     const text =
       (title ? `動画: ${title}\n` : '') +
       (before.length ? `=== ここまでの流れ(訳さない) ===\n${before.join('\n')}\n` : '') +
-      `=== 訳してほしいセリフ ===\n${left.map((i) => `${i}: ${lines[i]}`).join('\n')}`;
+      `=== 訳してほしいセリフ ===\n${p.is.map((i) => `${i}: ${lines[i]}`).join('\n')}`;
     const ctrl = new AbortController();
     let last = Date.now();
-    const watch = setInterval(() => Date.now() - last > 9000 && ctrl.abort(), 500);
+    const watch = setInterval(() => (Date.now() - last > 9000 || Date.now() > end) && ctrl.abort(), 500);
     let out = '';
-    const take = (s: string) => {
-      const o = readObj(s);
-      const i = Number(o?.i);
-      const ja = cut(o?.ja, 200);
-      if (!Number.isInteger(i) || !lines[i] || got[i] || !ja) return;
-      got[i] = ja;
-      emit({ i, ja });
+    // 1行に1つと頼んでも、1行にまとめたり、配列で囲んだりすることがあるので、{ } の1組ずつで読む
+    const take = () => {
+      let to = 0;
+      for (const m of out.matchAll(/\{[^{}]*\}/g)) {
+        to = m.index! + m[0].length;
+        const o = readObj(m[0]);
+        const i = Number(o?.i ?? NaN);
+        const ja = cut(o?.ja, 200);
+        if (!Number.isInteger(i) || !lines[i] || got[i] || !ja) continue;
+        got[i] = ja;
+        emit({ i, ja });
+      }
+      out = out.slice(to);
     };
+    let fin = '';
     try {
-      const fin = await call(model, key, { system: YAKU, text, max: 12000 }, ctrl.signal, (s) => {
+      fin = await call(model, key, { system: YAKU, text, max: 12000 }, ctrl.signal, (s) => {
         last = Date.now();
         out += s;
-        let n;
-        while ((n = out.indexOf('\n')) >= 0) {
-          take(out.slice(0, n));
-          out = out.slice(n + 1);
-        }
+        take();
       });
-      take(out);
       if (fin !== 'STOP') why.push(`${model} 途中で切れた(${fin || '終わりの知らせ無し'})`);
-      else if (got.some(Boolean) && ++ended > 1) break; // 2回頼んでも抜ける行は、あきらめる(できた訳まで待たせない)
     } catch (e) {
       why.push(ctrl.signal.aborted ? `${model} 止まった` : e instanceof Error ? e.message : String(e));
-      await new Promise((r) => setTimeout(r, 500));
+      await nap(500);
     } finally {
       clearInterval(watch);
+    }
+    const left = p.is.filter((i) => !got[i]);
+    const some = left.length < p.is.length;
+    if (!left.length) parts.shift();
+    else if (refusal(fin)) {
+      no++;
+      if (some) {
+        // 書いている途中で断られた。書けた所のすぐ次が、断られた行。そこだけ飛ばして、残りを頼む
+        const bad = p.is[p.is.findLastIndex((i) => !!got[i]) + 1];
+        p.is = left.filter((i) => i !== bad);
+        shut += left.length - p.is.length;
+        if (!p.is.length) parts.shift();
+      } else if (left.length > 3) {
+        // はじめから断られた。どの行のせいかは分からないので、半分ずつに分けて頼む
+        const h = left.length >> 1;
+        parts.splice(0, 1, { is: left.slice(0, h), n: 0 }, { is: left.slice(h), n: 0 });
+      } else {
+        shut += left.length;
+        parts.shift();
+      }
+    } else {
+      p.is = left;
+      k++;
+      if (fin === 'STOP' && some && ++p.n > 1) parts.shift(); // 2回頼んでも抜ける行は、あきらめる(できた訳まで待たせない)
     }
   }
   if (why.length) console.log('yaku:', why.join(' | ').slice(0, 300));
   const n = got.filter(Boolean).length;
   const miss = lines.filter((x, i) => x && !got[i]).length;
-  if (n && miss <= Math.max(1, lines.length * 0.05)) await db.from('futa_cache').upsert({ key: ck, data: got, at: new Date().toISOString() });
-  return n ? '' : /429|503/.test(why.join(' ')) ? 'AI が混み合っています' : '訳が返ってきませんでした';
+  if (n && miss <= Math.max(1, lines.length * 0.05)) await keep(ck, got);
+  else if (no > 9 || (shut && miss - shut <= Math.max(1, lines.length * 0.05))) {
+    await keep(ck, { ja: got, until: Date.now() + 72 * 3600_000 }); // 断られた行は抜けたまま控えて、しばらく頼まない
+    return n ? {} : { no: 1 };
+  }
+  return n ? {} : { error: /429|503/.test(why.join(' ')) ? 'AI が混み合っています' : '訳が返ってきませんでした' };
 }
 
 /* ---------- 時間のかかる仕事 ---------- */
@@ -373,9 +421,9 @@ async function awake(list = BIG) {
   tired = { ...tired, ...((await cached(REST)) || {}) };
   return list.filter((m) => !(tired[m] > Date.now()));
 }
-async function tire(model: string, e: unknown, given: number) {
-  // じゅうぶん待っても答えが来なかった・書ききれなかった。休ませて、次はほかのモデルから頼む
-  const mute = given > 80_000 && ((e instanceof DOMException && e.name === 'TimeoutError') || (e instanceof Cut && !e.unfit));
+async function tire(model: string, e: unknown, took: number) {
+  // 長く待っても答えが来なかった・書ききれなかった。休ませて、次はほかのモデルから頼む
+  const mute = took > 80_000 && ((e instanceof DOMException && e.name === 'TimeoutError') || (e instanceof Cut && !e.unfit));
   if (!(e instanceof Refused) && !mute) return;
   const now = Date.now();
   const reset = new Date(now);
@@ -394,42 +442,50 @@ async function ask(model: string, q: Ask, limit: number) {
   const { key } = await gemini();
   let out = '';
   const why = await call(model, key, q, AbortSignal.timeout(limit), (s) => (out += s));
-  if (why !== 'STOP') throw new Cut(`${model} 途中で切れた(${why || '終わりの知らせ無し'})`, out, !!why && !/^(error|MAX_TOKENS)/.test(why));
+  if (why !== 'STOP') throw new Cut(`${model} 途中で切れた(${why || '終わりの知らせ無し'})`, out, refusal(why));
   return out;
 }
 type Read<T> = (s: string, part?: boolean) => T | null; // part=途中で切れた答え
+// 中身を理由に断ったモデルと、読めない答えを返したモデルには、同じ頼みを3時間くり返さない(同じ結果になって、1日の回数だけが減る)。
+// 控えの no に { モデル名: いつまで } と書いておく。断ったのが1つだけなら、ほかのモデルには頼む
+type Marks = Record<string, number>;
+const barred = (marks: Marks | null, m: string) => (marks?.[m] || 0) > Date.now();
 // 大きいモデルに、順に頼む。ok を通った答えだけを受け取る。1つだめだったら missed を呼ぶ。
-// 途中で切れた答えは、ほかが全部だめだったときにだけ使う(half)。unfit=頼んだ全部が、中身を理由に断ったか、読めない答えを返した(その数)
-async function big<T>(q: Ask, end: number, ok: Read<T>, missed?: () => void, list = BIG): Promise<{ v: T | null; half: boolean; unfit: number }> {
+// 途中で切れた答えは、ほかが全部だめだったときにだけ使う(half)。shut=どのモデルにも断られた
+async function big<T>(q: Ask, end: number, ok: Read<T>, no: string, missed?: () => void, list = BIG): Promise<{ v: T | null; half: boolean; shut: boolean }> {
   let half: T | null = null;
-  let asked = 0;
-  let unfit = 0;
+  const marks: Marks = (await cached(no)) || {};
   for (const m of await awake(list)) {
-    const given = end - Date.now();
-    if (given < 25_000) break;
-    asked++;
+    if (barred(marks, m)) continue;
+    const from = Date.now();
+    if (end - from < 25_000) break;
+    let unfit = false;
     try {
-      const v = ok(await ask(m, q, given));
-      if (v) return { v, half: false, unfit: 0 };
+      const v = ok(await ask(m, q, end - from));
+      if (v) return { v, half: false, shut: false };
       console.log('who:', m, '読めない答え');
-      unfit++;
+      unfit = true;
     } catch (e) {
       console.log('who:', m, msg(e));
       if (e instanceof Cut) {
         half ??= ok(e.text, true);
-        if (e.unfit) unfit++;
+        unfit = e.unfit;
       }
-      await tire(m, e, given);
+      await tire(m, e, Date.now() - from);
     }
     missed?.();
+    if (unfit) {
+      marks[m] = Date.now() + 3 * 3600_000;
+      await keep(no, marks);
+    }
   }
-  return { v: half, half: !!half, unfit: unfit === asked ? unfit : 0 };
+  return { v: half, half: !!half, shut: BIG.every((m) => barred(marks, m)) };
 }
-// 小さいモデルに頼む。混んでいたら、もう1つの小さいモデルへ
-async function small<T>(q: Ask, end: number, ok: Read<T>, first = 0) {
+// 小さいモデルに頼む。混んでいたら、もう1つの小さいモデルへ。2つとも中身を理由に断ったら shut を呼ぶ
+async function small<T>(q: Ask, end: number, ok: Read<T>, first = 0, shut?: () => void) {
   let half: T | null = null;
   let no = 0;
-  for (let k = first; k < first + 5 && no < 2 && end - Date.now() > 12_000; k++) {
+  for (let k = first; k < first + 5 && end - Date.now() > 12_000; k++) {
     const m = FAST[k % 2];
     try {
       const v = ok(await ask(m, q, end - Date.now()));
@@ -438,7 +494,10 @@ async function small<T>(q: Ask, end: number, ok: Read<T>, first = 0) {
     } catch (e) {
       console.log('who:', m, msg(e));
       if (e instanceof Cut) half ??= ok(e.text, true);
-      if (e instanceof Cut && e.unfit) no++; // 中身を理由に断られた。くり返し頼んでも同じ
+      if (e instanceof Cut && e.unfit && ++no > 1) {
+        shut?.();
+        break;
+      }
       await nap(1500);
     }
   }
@@ -597,10 +656,13 @@ async function whoCast(b: any) {
   if (!id || text.length < 200) throw new Error('台本がありません');
   const show = b.part && b.title ? 'wh1:show:' + (await sha256(plain(cut(b.title, 160)))).slice(0, 40) : ''; // 続きもの
   const ck = `wh1:${id}:cast`;
-  const bad = `wh1:${id}:no`; // AI が中身を理由に断った・読めない答えしか返さない作品。何度も頼むと1日の回数が無くなるので、しばらく頼まない
+  const bad = `wh1:${id}:no`; // この台本を断ったモデルの印(big が付ける)
   const [has, no] = await Promise.all([cached(ck), cached(bad)]);
-  if (!has && no?.until > Date.now()) return { later: Math.ceil((no.until - Date.now()) / 1000), no: 1 };
-  if (!has && !(await awake()).length) return { later: Math.ceil((Math.min(...BIG.map((m) => tired[m])) - Date.now()) / 1000) };
+  if (!has && !(await awake()).some((m) => !barred(no, m))) {
+    // 頼めるモデルが無い。いちばん早く頼めるようになるのは、何秒あとか。no=全部に断られた
+    const at = Math.min(...BIG.map((m) => Math.max(tired[m] || 0, no?.[m] || 0)));
+    return { later: Math.max(1, Math.ceil((at - Date.now()) / 1000)), ...(BIG.every((m) => barred(no, m)) ? { no: 1 } : {}) };
+  }
   return await job(ck, async () => {
     const end = limit();
     const [ref, past] = await Promise.all([wiki(cut(b.title, 160), !!b.part), show ? cached(show) : null]);
@@ -618,9 +680,8 @@ async function whoCast(b: any) {
       ].filter(Boolean).join('\n\n'),
     };
     // 1行ずつの仕事(下の whoLines)とは、頼む順を変えて、1日の回数を分け合う
-    const r = await big(q, end - 2000, readCast, undefined, [BIG[1], BIG[0], BIG[2]]);
-    if (r.unfit) await keep(bad, { until: Date.now() + (r.unfit > 1 ? 180 : 30) * 60_000 }); // 1つしか頼めていなければ、短めに
-    if (!r.v) throw new Error(r.unfit ? 'AI が読めない台本です' : 'AI が混み合っています');
+    const r = await big(q, end - 2000, readCast, bad, undefined, [BIG[1], BIG[0], BIG[2]]);
+    if (!r.v) throw new Error(r.shut ? 'AI が読めない台本です' : 'AI が混み合っています');
     const cast = r.v;
     if (show && cast.length > 1) {
       const old: Person[] = past?.cast || [];
@@ -681,12 +742,14 @@ async function whoLines(b: any) {
     };
     // 途中で切れた答えの最後の行は、番号が欠けていることがある(12 が 1 になる)ので使わない
     const read = (s: string, part = false) => readWho(part ? s.slice(0, s.lastIndexOf('\n') + 1) : s, from, to, cast);
-    const side = small(q, end, read);
+    let shut = false; // 小さいモデルが、2つとも断った
+    const lite = (first = 0) => small(q, end, read, first, () => void (shut = true));
+    const side = lite();
     let more: Promise<Map<number, Mark> | null>[] = [];
-    const call2 = () => void (more.length || (more = [small(q, end, read), small(q, end, read, 1)]));
+    const call2 = () => void (more.length || (more = [lite(), lite(1)]));
     // 大きいモデルが黙ったままのときは、残り45秒で小さいモデルにも頼んでおく
     const hurry = setTimeout(call2, Math.max(0, end - 45_000 - Date.now()));
-    const r = await big(q, end - 4000, read, call2);
+    const r = await big(q, end - 4000, read, `wh1:${id}:${from}-${to}:no`, call2);
     clearTimeout(hurry);
     const main = r.v;
     const n: (number | string)[] = [];
@@ -707,8 +770,9 @@ async function whoLines(b: any) {
     // (難しい台本で試したら、3回そろった所は8〜9割が当たり、2回だけの所は半分しか当たらなかった。まちがった名前を出すより、出さない)
     call2();
     const xs = (await Promise.all([side, ...more])).filter((x): x is Map<number, Mark> => !!x);
-    // 大きいモデルが中身を理由に断り、小さいモデルも答えられない所。名前の無いまま控えて、何度も頼まない(3時間たったら作り直す)
-    if (xs.length < 2 && !r.unfit) throw new Error('AI が混み合っています');
+    // どのモデルにも断られた所は、名前の無いまま控えて、何度も頼まない(3時間たったら作り直す)。
+    // ただ混んでいるだけのときと、前に作った名前があるときは、控えに手を付けない
+    if (xs.length < 2 && (!shut || prev(await cached(ck)))) throw new Error('AI が混み合っています');
     for (let i = from; i < to; i++) {
       const votes = new Map<number | string, number>();
       for (const x of xs) {
@@ -788,8 +852,8 @@ Deno.serve(async (req) => {
     if (b.to) return json({ error: 'unknown action' }, 400);
     if (!b.stream) {
       const items: Line[] = [];
-      const error = await yaku(b, (o) => items.push(o));
-      return json(error ? { error } : { items }, error ? 503 : 200);
+      const r = await yaku(b, (o) => items.push(o));
+      return json(r.error ? r : { items, ...r }, r.error ? 503 : 200);
     }
     const enc = new TextEncoder();
     const work: { p?: Promise<unknown> } = {};
@@ -805,7 +869,7 @@ Deno.serve(async (req) => {
         put('\n');
         const beat = setInterval(() => put('\n'), 4000);
         work.p = yaku(b, (o) => put(JSON.stringify(o) + '\n'))
-          .then((error) => put(JSON.stringify(error ? { error } : { done: true }) + '\n'), (e) => put(JSON.stringify({ error: String(e?.message || e) }) + '\n'))
+          .then((r) => put(JSON.stringify(r.error ? r : { done: true, ...r }) + '\n'), (e) => put(JSON.stringify({ error: String(e?.message || e) }) + '\n'))
           .finally(() => {
             clearInterval(beat);
             try {

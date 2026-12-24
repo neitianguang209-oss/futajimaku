@@ -375,7 +375,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const src = c.a;
     // [Music] などの音の説明は、訳にも文の区切りにも入れない
     const cues = src.cues.map((x) => ({ ...x, t: x.sfx ? '' : C.noSfx(x.t, src.lang) })).filter((x) => x.t);
-    const Y = { of: src, cues, units: C.units(cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, done: false };
+    const Y = { of: src, cues, units: C.units(cues, src.lang), ja: [], rough: [], busy: false, fail: 0, wait: 0, no: 0 };
     c.yaku = Y;
     Y.ja = Y.units.map(() => '');
     if (src.rough) src.rough().then((r) => {
@@ -415,12 +415,17 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     Y.busy = true;
     try {
       const r = await native('cloud', { action: 'yaku', lang: base(Y.of.lang), title: S.title().title, lines: idx.map((j) => say(Y.units[j])), before: Y.units.slice(Math.max(0, i - 5), i).map(say) });
-      for (const x of (r && r.items) || []) if (idx[x.i] !== undefined && x.ja) Y.ja[idx[x.i]] = x.ja;
-      if (r && r.items && r.items.length) Y.fail = 0;
-      else throw new Error((r && r.error) || '訳が空でした');
-      // 返ってこなかった行を、何度も頼みつづけない
+      const xs = (r && r.items) || [];
+      for (const x of xs) if (idx[x.i] !== undefined && x.ja) Y.ja[idx[x.i]] = x.ja;
+      if (!xs.length && !(r && r.no)) throw new Error((r && r.error) || '訳が空でした');
+      Y.fail = 0;
+      // 返ってこなかった行・AI が中身を理由に訳さなかった行(no)は、空けたまま先へ進む。何度も頼みつづけない
       for (const j of idx) if (!Y.ja[j]) Y.ja[j] = '\u200b';
       paintJa(c);
+      // まとめて断られることが続く動画では、しばらく頼まない
+      Y.no = xs.length ? 0 : Y.no + 1;
+      if (Y.no > 2) Y.wait = now() + 1800000;
+      if (Y.no === 3 && c.ui) c.ui.toast('この動画のセリフは、AI(Gemini)が訳せませんでした', 4000);
     } catch (e) {
       Y.fail++;
       Y.wait = now() + Math.min(120000, 8000 * Y.fail);
@@ -546,11 +551,18 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       const x = G.ts[from + n];
       if (x && w && n < upto - from) G.at[x.o + '|' + x.k] = { c: w, q: !!r.sure && r.sure[n] === '0' };
     });
-    G.got[i] = true;
+    G.got[i] = r.n.some(Boolean) ? 1 : 2; // 2=だれも当てられなかった
+  }
+  // 名前がまだ出ないわけを、見ている画面でも1回だけ知らせる(だまっていると、こわれているように見える)
+  function tellWho(c, G, s) {
+    if (c !== cur || c.who !== G || !c.ui || G.told === s) return;
+    G.told = s;
+    c.ui.say(s);
   }
   async function askWho(c, G, i) {
     if (G.busy.has(i) || G.busy.size > 1) return;
     G.busy.add(i);
+    if (i < 0 && !G.told) setTimeout(() => !G.cast && !G.until && !G.why && tellWho(c, G, '（名前）は、AI が台本を読み終わると出ます。はじめての作品は1〜2分かかります'), 5000);
     const [from, upto] = i < 0 ? [0, G.ts.length] : [G.cuts[i], G.cuts[i + 1]];
     const sig = G.sig;
     try {
@@ -578,6 +590,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
         G.no = !!r.no; // AI が断った・読めなかった作品
         G.until = Date.now() + r.later * 1000;
         G.wait = now() + Math.min(r.later + 5, 1800) * 1000;
+        tellWho(c, G, '（名前）は、いま出せません。' + whoNow(c));
         return;
       }
       if (r && r.need) {
@@ -607,6 +620,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       if (now() >= G.wait) {
         if (!OFFLINE.test(G.why)) G.fail++;
         G.wait = now() + (G.fail > 5 ? 600000 : 15000 * Math.max(1, G.fail));
+        if (G.fail === 2) tellWho(c, G, '（名前）は、いま出せません。' + whoNow(c));
         if (G.fail === 6) note('名前が出ない', { text: G.why });
       }
     } finally {
@@ -635,7 +649,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (G.until || G.why) return trouble(G.why, '名前');
     if (!G.cast) return 'いま AI(Gemini)が台本を読んでいます。はじめての作品は1〜2分かかります。';
     const n = G.ts.findIndex((x) => x.e > place(c) - 1);
-    if (n >= 0 && !G.got[G.cuts.findIndex((x) => x > n) - 1]) return 'いまの所を AI(Gemini)が読んでいます。出るまで少しかかります。';
+    const got = n < 0 ? 1 : G.got[G.cuts.findIndex((x) => x > n) - 1];
+    if (!got) return 'いまの所を AI(Gemini)が読んでいます。出るまで少しかかります。';
+    if (got === 2) return 'いまの所は、だれのセリフかを AI(Gemini)が当てられませんでした。';
     return 'AI(Gemini)が台本を読んで当てているので、まちがうこともあります。';
   }
   const OFFLINE = /つながりませんでした/;
@@ -988,7 +1004,9 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
         setInterval(beat, 250);
       };
       go();
-      // 画面を離れるときも、どこまで見たかを残す
-      window.addEventListener('pagehide', () => cur && cur.ui && save(cur, true));
+      // ページを離れるとき・アプリを裏に回すとき・画面を消すときも、どこまで見たかを残す(長く置くと、端末が中身を止めてしまうことがある)
+      const mark = () => cur && cur.ui && save(cur, true);
+      window.addEventListener('pagehide', mark);
+      document.addEventListener('visibilitychange', () => document.hidden && mark());
     });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
