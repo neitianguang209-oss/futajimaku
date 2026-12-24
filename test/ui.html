@@ -893,8 +893,9 @@
       btn('もう一度').click();
       ok('くり返しをやめる', $('.again').lastChild.textContent, 'もう一度');
       await late(2, () => word('ladder'), 3.5);
+      take();
       btn('次の文').click();
-      ok('カードを出したままの「次の文」は、カードの文の次', T.t.toFixed(2), '3.05');
+      ok('カードを出したままの「次の文」は、カードの文の次。止めたままにしないで流す', [take(), T.t.toFixed(2)], ['play,seek 2.90', '2.90']);
       ui.tick();
       // 広告が始まった瞬間に離した指では、何も動かさない
       go(2);
@@ -939,7 +940,44 @@
       shut();
       ui.tick();
       ok('拾ったカードを出したまま日本語を見ると、その文の日本語。次の文の分は開かない', [was1, now1, la(), lb()], ['', 'はしごを借りた', 'She never returned it.', '']);
+      // 英だけ: 次の文に替わった直後の「日本語を見る」は、見ていた文。読む間だけ出して、次の文へ戻る
+      const seeJa = async (f) => {
+        go(8.5);
+        if (!lb()) btn('日本語を見る').click(); // 前に開いた文を忘れさせる
+        go(1.2);
+        await sleep(490);
+        go(2.9);
+        go(3.1);
+        f();
+        return [la(), lb()];
+      };
+      ok('次の文に替わった直後の「日本語を見る」は、見ていた文', await seeJa(() => btn('日本語を見る').click()), ['Dana borrowed the ladder.', 'はしごを借りた']);
+      go(3.4);
+      ok('読んでいるあいだは、そのまま', [la(), lb()], ['Dana borrowed the ladder.', 'はしごを借りた']);
+      go(8.5);
+      ok('別の場面へ飛んだら、すぐやめる', [la(), lb()], ['Typical.', '']);
+      await seeJa(() => btn('日本語を見る').click());
+      await sleep(2700);
+      go(4.5);
+      ok('少したつと次の文へ戻り、その日本語は隠れたまま', [la(), lb()], ['She never returned it.', '']);
+      go(1.2);
+      await sleep(490);
+      go(4);
+      await sleep(490);
+      btn('日本語を見る').click();
+      ok('替わってしばらくしてからの「日本語を見る」は、いまの文', [la(), lb()], ['She never returned it.', '返ってこなかった']);
+      btn('日本語を見る') && btn('日本語を見る').click();
+      ui.tick();
       $('.seg').children[0].click();
+      // 帯がひとりでに消えた直後に、棒のあった所を押した
+      go(1.5);
+      if (!$('.wrap').classList.contains('bars')) tap(480, 60), await sleep(400);
+      const bx = $('.bottom').getBoundingClientRect();
+      for (let k = 0; k < 90 && $('.wrap').classList.contains('bars'); k++) await sleep(50);
+      take();
+      await sleep(100);
+      poke([bx.left + bx.width / 2, bx.top + bx.height / 2]);
+      ok('帯がひとりでに消えた直後に棒を押すと、帯が出直す', [$('.wrap').classList.contains('bars'), $('.card').classList.contains('on'), take()], [true, false, '']);
       // 指を置いているあいだに、訳ややさしい英語が届いた
       go(8.5);
       await sleep(490);
@@ -973,7 +1011,7 @@
       await sleep(300);
       p = spot(word('borrowed'));
       tap(480, 60); // 帯をしまう
-      await sleep(330);
+      await sleep(430);
       ok('帯がしまわれて字幕が動いた直後でも、前の場所の単語', [$('.wrap').classList.contains('bars'), Math.abs(spot(word('borrowed'))[1] - p[1]) > 20, (poke(p), card1()[0])], [false, true, 'borrowed']);
       shut();
       // 日本語の段には、押せる単語が無い。下の広い所を押したのと同じにする

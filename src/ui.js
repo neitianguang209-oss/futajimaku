@@ -428,10 +428,15 @@ svg .f { fill: currentColor; }
     panel.addEventListener('touchmove', () => (swept = true), { passive: true, capture: true });
     panel.addEventListener('scroll', () => swept && (flowed = performance.now()), { passive: true, capture: true });
     let from = null; // 指を置いた所
+    // 棒に指を伸ばしたところで帯がひとりでに消えたら、帯を出し直す(下がってきた字幕の単語を開かない)
+    const barGone = (p) => {
+      const s = slipped && performance.now() - slipped.at < LATE * 1000 + 50 && slipped.r;
+      return s && p.x >= s.left && p.x <= s.right && p.y >= s.top && p.y <= s.bottom ? () => bars(true) : null;
+    };
     function land(p, t) {
       from = { id: p.identifier, x: p.clientX, y: p.clientY };
       // 設定・一覧・丸いボタン・帯の上は、そのまま押せる
-      aim = [panel, left, right, top, midb, bottom].some((x) => x.contains(t)) ? null : missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
+      aim = [panel, left, right, top, midb, bottom].some((x) => x.contains(t)) ? null : barGone(from) || missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
     }
     wrap.addEventListener('touchstart', (e) => land(e.changedTouches[0], e.target), { passive: true, capture: true });
     wrap.addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && land(e, e.target), true);
@@ -463,12 +468,20 @@ svg .f { fill: currentColor; }
 
     /* ----- 帯の出し入れ ----- */
     let barT = 0;
+    let slipped = null; // 帯がひとりでに消えたときと、下の棒のあった所
     function bars(show, keep, ms = 3200) {
       if (show && sel) return; // カードを出しているあいだは出さない(字幕が上がって、カードの下に隠れる)
       if (show !== barsOn()) keepOld(); // 字幕の高さが変わる。もう指を伸ばしているかもしれない
       wrap.classList.toggle('bars', show);
       clearTimeout(barT);
-      if (show && !keep) barT = setTimeout(() => ad.playing() && bars(false), ms);
+      if (show && !keep) {
+        barT = setTimeout(() => {
+          if (!ad.playing()) return;
+          const r = bottom.getBoundingClientRect();
+          bars(false);
+          slipped = { at: performance.now(), r };
+        }, ms);
+      }
       if (show) paintBar();
     }
     const barsOn = () => wrap.classList.contains('bars');
@@ -604,11 +617,13 @@ svg .f { fill: currentColor; }
     const hopping = (d) => hopped.d === d && performance.now() - hopped.at < 700;
     function hop(d) {
       const t = timeNow();
+      const go = !!(sel && sel.was); // カードのために止めていたなら、送ったあと流す
       endLoop();
       closeWord(false);
       pressed.at = -1e9;
       hopped = { d, n: hopping(d) ? hopped.n + 1 : 1, at: performance.now() };
       ad.seek(Math.max(0, Math.min(Math.max(0, (ad.duration() || 1e9) - 1), t + d * 10)));
+      if (go) ad.play();
       shown = '';
       const e = d < 0 ? hopL : hopR;
       (d < 0 ? hopR : hopL).classList.remove('on');
@@ -625,12 +640,14 @@ svg .f { fill: currentColor; }
       // 次の文が始まった直後に「次へ」を押したら、その文の頭へ(1文とばさない)。続けて送っているときは、そのまま先へ
       const late = d > 0 && performance.now() - stepped > 1200 ? t - heard() : 0;
       stepped = performance.now();
+      const go = !!(sel && sel.was);
       pressed.at = -1e9;
       endLoop();
       closeWord(false);
+      if (go) ad.play();
       if (!us.length) return ad.seek(Math.max(0, t + d * 5));
       const u = d < 0 ? C.backTo(us, t, true) : C.nextOf(us, late ? t - late - 0.15 : t);
-      if (u) ad.seek(Math.max(0, u.s + (ad.playing() ? -0.1 : 0.05))); // 止めたまま送るときは、その文がすぐ読める所へ
+      if (u) ad.seek(Math.max(0, u.s + (go || ad.playing() ? -0.1 : 0.05))); // 止めたまま送るときは、その文がすぐ読める所へ
       shown = '';
       if (barsOn()) bars(true, !ad.playing());
     }
@@ -785,7 +802,11 @@ svg .f { fill: currentColor; }
           ad.seek(Math.max(0, loop.u.s - 0.12));
         } else endLoop();
       }
-      if (hold && (performance.now() > hold.until || C.at(A, t).length || C.at(B, t).length)) hold = null;
+      if (hold) {
+        // 次の文にかぶせて出し直しているときは、読む間だけ待つ。飛んだら、すぐやめる
+        const stay = hold.over && t > hold.t - 0.3 && t < hold.t + ((performance.now() - hold.at) / 1000) * rate + 0.6;
+        if (performance.now() > hold.until || (!stay && (hold.over || C.at(A, t).length || C.at(B, t).length))) hold = null;
+      }
       cur = sel && drawn.a.includes(sel.i) ? drawn : hold || C.show(A, B, link, t); // カードを出しているあいだは、その文のまま
       paint();
       if (tip && P.mode !== 'b' && cur.a.length && ad.playing()) {
@@ -999,15 +1020,17 @@ svg .f { fill: currentColor; }
       buzz();
       wake();
       if (P.mode !== 'a') return;
-      if (cur.a.length || cur.b.length) {
+      const v = inView();
+      const over = v >= 0 && v !== peeked && cur.a.length > 0 && !cur.a.includes(v) && link.ab[v].length > 0; // 次の文に替わった直後
+      if (!over && (cur.a.length || cur.b.length)) {
         peeked = opened() ? -1 : cur.a.length ? cur.a[0] : -2;
         seen = cur.b;
       } else {
-        const i = C.lower(A, ad.time() + 0.01) - 1;
+        const i = over ? v : C.lower(A, ad.time() + 0.01) - 1;
         if (i < 0) return;
         peeked = i;
         seen = link.ab[i];
-        hold = { a: [i], b: link.ab[i], until: performance.now() + 2600 };
+        hold = { a: [i], b: link.ab[i], until: performance.now() + 2600, over, t: ad.time(), at: performance.now() };
         cur = hold;
       }
       shown = '';
