@@ -149,6 +149,7 @@
       key: 'netflix',
       name: 'Netflix',
       home: 'https://www.netflix.com/browse',
+      link: (x) => location.origin + '/watch/' + x, // 次の話へ移る瞬間は、住所だけ先に変わっている
       id,
       video,
       step,

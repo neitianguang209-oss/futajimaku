@@ -14,6 +14,9 @@ final class SiteView: NSObject {
     private var miss: URL? // 開けなかった住所。「もう一度ためす」は、ここを開く
     private var turns = 0 // 住所を頼んだ回数(待っているあいだに、本人が別の所を開いたかを見分ける)
     private var here: [String: Any]? // いま見ている動画と、見ている所(台本が15秒ごとに知らせる)
+    private var folds = 0 // 止められて開き直したために、履歴で同じ作品が重なっている数
+    private var folding = false
+    private var rest = false // 本人が止めておいた作品を開き直すところ
 
     init(_ s: Service, _ shell: Shell) {
         service = s
@@ -60,6 +63,8 @@ final class SiteView: NSObject {
 
     func go(_ url: URL) {
         turns += 1
+        folding = false
+        rest = false
         want = url
         miss = nil
         #if SELFTEST
@@ -72,7 +77,24 @@ final class SiteView: NSObject {
     }
 
     func again() {
-        if let u = miss ?? want { go(u) } else if stuck { go(service.home) } else { web.reload() }
+        if let u = miss ?? want { go(u) } else if stuck { go(service.home) } else { reload() }
+    }
+
+    private func reload() {
+        #if SELFTEST
+        if let u = web.url, Demo.page(u) != nil { return go(u) } // 作りもののページは、読み直すと本物のサイトにつながってしまう
+        #endif
+        web.reload()
+    }
+
+    /// 1つ前のページへ。開き直しで同じ作品が重なっているときは、その分も戻る。戻れなければ false
+    func back() -> Bool {
+        let l = web.backForwardList.backList
+        guard !l.isEmpty else { return false }
+        turns += 1 // 開き直しを待っているところなら、やめる
+        want = nil
+        web.go(to: l[max(0, l.count - 1 - folds)])
+        return true
     }
 
     /// 字幕の画面を見ている間は、ページそのものが動かないようにする
@@ -150,12 +172,15 @@ extension SiteView: WKScriptMessageHandlerWithReply {
         switch name {
         case "start":
             let k = Keep.shared
-            replyHandler(["prefs": k.json("prefs") ?? NSNull(), "picks": k.json("picks") ?? NSNull(), "has": ["book", "look", "cloud"], "look": k.look.rawValue, "frame": frameNow] as [String: Any], nil)
+            replyHandler(["prefs": k.json("prefs") ?? NSNull(), "picks": k.json("picks") ?? NSNull(), "has": ["book", "look", "cloud"], "look": k.look.rawValue, "frame": frameNow, "folds": folds, "rest": rest] as [String: Any], nil)
+            rest = false
         case "keep":
             if let n = b["name"] as? String, ["prefs", "picks"].contains(n), let v = b["value"] { Keep.shared.set(v, n) }
             replyHandler(true, nil)
         case "screen":
-            shell?.watch(b["on"] as? Bool ?? false, next: b["next"] as? Bool ?? false)
+            let on = b["on"] as? Bool ?? false
+            if on { here = nil } // 前の話の「見ている所」を、次の話のものと取りちがえないように
+            shell?.watch(on, next: b["next"] as? Bool ?? false)
             replyHandler(true, nil)
         case "look":
             guard shell?.look(b["style"]) == true else { return replyHandler(nil, "知らない明るさです") }
@@ -214,6 +239,8 @@ extension SiteView: WKNavigationDelegate {
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
         miss = nil
         here = nil
+        folds = folding ? folds + 1 : 0
+        folding = false
         want = nil // 開けたので、頼んだ住所はもう要らない(次の「更新」は、いまのページを読み直す)
         shell?.trouble(false)
         shell?.watch(false, next: true) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く(それまで、向きは今のまま)
@@ -232,7 +259,9 @@ extension SiteView: WKNavigationDelegate {
     // 端末の都合で中身が止められたら(長く裏に置いたあとなど)、開き直す。見ている途中だったら、その続きから。続けて起きるときは、本人に任せる
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         // 開ききる前に止められたときは、頼まれた住所を開き直す(まだ何も開けていないページは、読み直しても真っ白のまま)
-        let next = shell?.watching == true ? scene : want
+        let seen = shell?.watching == true ? scene : nil
+        let next = seen ?? want
+        let idle = seen != nil && here?["paused"] as? Bool == true
         shell?.watch(false, next: true)
         falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
         Log.add("落ちた", ["service": service.rawValue, "n": falls.count, "t": here?["t"] ?? 0])
@@ -242,12 +271,18 @@ extension SiteView: WKNavigationDelegate {
             return
         }
         // 裏から戻った直後なら、新しい台本が届くのを少し待ってから開き直す(先に開くと、1つ前の版のまま見ることになる)
-        want = next
+        want = next ?? w.url // 待っているあいだに「更新」を押したときも、同じページが開くように
         let n = turns
         Task { [weak self] in
             await Scripts.shared.soon(3)
             guard let self, self.turns == n, self.web.navigationDelegate != nil else { return }
-            if let next { self.go(next) } else { self.web.reload() }
+            guard let next else {
+                self.want = nil
+                return self.reload()
+            }
+            self.go(next)
+            self.folding = seen != nil
+            self.rest = idle
         }
     }
 

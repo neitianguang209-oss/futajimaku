@@ -254,6 +254,38 @@ def netflix_miowari(b):
     return c
 
 
+def netflix_hiraki(b):
+    # アプリが、止められた中身を開き直したとき(履歴で同じ作品が重なっている・本人が止めておいた作品だった)
+    c = Case(b, 'https://www.netflix.com/browse', "__native.start.folds = 1; __native.start.rest = true;")
+    c.wait('FutaView.link ? 1 : 0')
+    c.page("location.assign('/watch/81000001')")
+    c.wait(READY)
+    c.page("location.assign('/watch/81000001?t=111')")
+    time.sleep(1.2)
+    c.wait(READY)
+    c.check('止めておいた作品は、開き直しても止まったまま', c.wait('FutaView.site.video().paused ? 1 : 0', 4), c.st())
+    time.sleep(1.5)
+    c.check('そのあとも、ひとりでに流れださない', c.f('FutaView.site.video().paused'))
+    c.f('FutaView.cur.ui.toggle()')
+    c.check('押せば流れる', c.wait('FutaView.site.video().paused ? 0 : 1', 4))
+    time.sleep(1)
+    c.check('流したあとは、もう止めない', not c.f('FutaView.site.video().paused'))
+    c.f("FutaView.site.seek(60)")
+    c.wait("FutaView.site.video().currentTime > 59 ? 1 : 0")
+    c.f("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden")
+    w = json.loads(c.f("JSON.stringify(__named('watch').map((x) => x.body).pop() || {})"))
+    c.check('流していたことを、アプリに知らせる', w.get('paused') is False, w)
+    # 次の話へ移った瞬間は、住所だけ先に変わっている
+    c.page('site.next(81000002)')
+    c.wait("FutaView.cur && FutaView.cur.id === '81000002' && FutaView.cur.ui ? 1 : 0")
+    w = json.loads(c.f("JSON.stringify(__named('watch').map((x) => x.body).pop() || {})"))
+    c.check('前の話の場所に、次の話の住所を付けない', w.get('url', '').endswith('/watch/' + w.get('video', '?')), w)
+    c.f('FutaView.leave()')
+    time.sleep(1.2)
+    c.check('「戻る」1回で、入る前のページへ', c.page('location.pathname') == '/browse', c.page('location.href'))
+    return c
+
+
 def netflix_osoi_idou(b):
     c = Case(b, 'https://www.netflix.com/watch/81000001?mode=slow')
     c.wait(READY)

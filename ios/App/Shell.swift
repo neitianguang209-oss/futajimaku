@@ -304,7 +304,7 @@ final class Shell: UIViewController {
     private func tapped(_ i: Int) {
         switch i {
         case 0: goHome()
-        case 1: if site?.web.canGoBack == true { site?.web.goBack() } else { goHome() }
+        case 1: if site?.back() != true { goHome() }
         case 2: site?.again()
         default: inspect()
         }

@@ -2657,6 +2657,7 @@ svg .f { fill: currentColor; }
       key: 'netflix',
       name: 'Netflix',
       home: 'https://www.netflix.com/browse',
+      link: (x) => location.origin + '/watch/' + x, // 次の話へ移る瞬間は、住所だけ先に変わっている
       id,
       video,
       step,
@@ -3323,6 +3324,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
 
   let cur = null;
   let door = 1; // 見る画面に入ったときの、履歴の長さ
+  let folds = 0; // アプリが中身を開き直したために、履歴で重なっている数
+  let halt = 0; // 開き直したあと、止めたままにするために止める残りの回数
   let vid = null;
   let k = { off: 0, dur: 0 };
   let why = ''; // 引っ込む理由
@@ -3345,7 +3348,10 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     },
     duration: () => k.dur || 0,
     playing: () => !!vid && !vid.paused && !vid.ended,
-    play: () => S.play(),
+    play() {
+      halt = 0; // 本人が流した
+      S.play();
+    },
     pause: () => S.pause(),
     seek(t) {
       const p = c.aim; // まだ着いていない、前の頼み(続けて押したときは、その行き先から数える)
@@ -3979,7 +3985,7 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     if (end) t = k.dur;
     if (t < 20 || (!force && now() - c.saveAt < 15000)) return;
     c.saveAt = now();
-    tell('watch', { service: KEY, video: c.id, ...S.title(), url: pageUrl(c), t: Math.round(t), dur: Math.round(k.dur) });
+    tell('watch', { service: KEY, video: c.id, ...S.title(), url: pageUrl(c), t: Math.round(t), dur: Math.round(k.dur), paused: !!c.idle });
   }
 
   let beats = 0;
@@ -3991,7 +3997,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       if (bad) note('サイトのエラー', { code: bad.code, text: bad.text });
       const id = S.id();
       if ((cur ? cur.id : '') !== id) {
-        if (!cur) door = history.length;
+        if (!cur) door = Math.max(1, history.length - folds);
+        folds = 0; // アプリが開き直して重なった分は、開いてすぐの作品だけ
         close(cur, !!id);
         if (!id) settle();
         chip(false);
@@ -4012,6 +4019,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
         return;
       }
       c.lost = 0;
+      if (!document.hidden) c.idle = vid.paused; // 裏に回るときは、端末が止めた分と見分けがつかないので、見ているあいだの様子を覚える
+      if (halt && !vid.paused && !ad) (S.pause(), halt--); // 止めておいた作品は、開き直しても止めたままにする
       const was = why;
       why = ad ? 'ad' : bad ? 'err' : S.modal() ? 'ask' : S.over && S.over() ? 'end' : '';
       if (why !== was) {
@@ -4163,6 +4172,8 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
       has = new Set(s.has || []);
       look = (has.has('look') && s.look) || '';
       if (s.frame) geo = s.frame;
+      folds = s.folds || 0;
+      halt = s.rest ? 4 : 0;
       const go = () => {
         if (!document.documentElement) return setTimeout(go, 20);
         beat();
