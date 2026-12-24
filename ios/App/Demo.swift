@@ -70,6 +70,8 @@ enum Demo {
             case "watch": s.watch(x == "1", next: x == "next") // watch 1 / watch 0 / watch next
             case "home": s.goHome()
             case "look": _ = s.look(x)
+            case "drop": // 端末の都合で、ページの中身が止められたことにする
+                if let p = s.site?.web.value(forKey: "_webProcessIdentifier") as? NSNumber, p.int32Value > 0 { kill(p.int32Value, SIGKILL) }
             default: break
             }
         }

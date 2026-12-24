@@ -12,6 +12,7 @@ final class SiteView: NSObject {
     private var eye: NSKeyValueObservation?
     private var want: URL?
     private var miss: URL? // 開けなかった住所。「もう一度ためす」は、ここを開く
+    private var here: [String: Any]? // いま見ている動画と、見ている所(台本が15秒ごとに知らせる)
 
     init(_ s: Service, _ shell: Shell) {
         service = s
@@ -161,6 +162,7 @@ extension SiteView: WKScriptMessageHandlerWithReply {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             replyHandler(true, nil)
         case "watch":
+            here = b
             Keep.shared.seen(b)
             Sync.watch(b)
             replyHandler(true, nil)
@@ -209,6 +211,7 @@ extension SiteView: WKNavigationDelegate {
 
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
         miss = nil
+        here = nil
         want = nil // 開けたので、頼んだ住所はもう要らない(次の「更新」は、いまのページを読み直す)
         shell?.trouble(false)
         shell?.watch(false, next: true) // ページが丸ごと入れ替わった。字幕の画面は、必要なら台本がまた開く(それまで、向きは今のまま)
@@ -224,12 +227,24 @@ extension SiteView: WKNavigationDelegate {
         shell?.trouble(true)
     }
 
-    // 端末の都合で中身が止められたら、開き直す(続けて起きるときは、本人に任せる)
+    // 端末の都合で中身が止められたら(長く裏に置いたあとなど)、開き直す。見ている途中だったら、その続きから。続けて起きるときは、本人に任せる
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        let next = shell?.watching == true ? scene : nil
         shell?.watch(false, next: true)
         falls = falls.filter { Date().timeIntervalSince($0) < 300 } + [Date()]
-        Log.add("落ちた", ["service": service.rawValue, "n": falls.count])
-        if falls.count <= 3 { w.reload() } else { shell?.trouble(true) }
+        Log.add("落ちた", ["service": service.rawValue, "n": falls.count, "t": here?["t"] ?? 0])
+        if falls.count > 3 { shell?.trouble(true) } else if let next { go(next) } else { w.reload() }
+    }
+
+    /// 見ている所から開く住所。読み直すだけだと、プライムは作品のページに戻り、ほかは開いたときの場所からになることがある
+    private var scene: URL? {
+        guard let s = here?["url"] as? String, var u = URLComponents(string: s), let t = here?["t"] as? NSNumber else { return nil }
+        let at = max(0, t.intValue - 2)
+        var q = (u.queryItems ?? []).filter { !["t", "autoplay"].contains($0.name) }
+        q.append(URLQueryItem(name: "t", value: service == .youtube ? "\(at)s" : "\(at)"))
+        if service == .prime { q.append(URLQueryItem(name: "autoplay", value: "1")) }
+        u.queryItems = q
+        return u.url
     }
 }
 

@@ -412,6 +412,22 @@ final class FlowTests: XCTestCase {
         see("戻ると閉じる") { !$0.b("ui") && !$0.on("watching") }
     }
 
+    /// 端末の都合でページの中身が止められたあと(長く裏に置いたときなど)。見ていた所から、ひとりでに開き直す
+    func test6Fukki() {
+        for (name, url) in [("プライム", "https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?autoplay=1&t=120"), ("Netflix", "https://www.netflix.com/watch/81000001")] {
+            start(["FUTA_FAKE": "1", "FUTA_USED": "prime", "FUTA_OPEN": url])
+            guard see("\(name): 字幕が2つ出る", 60, { $0.ready && $0.full }) else { continue }
+            if name == "プライム" { see("続きからの住所で、その場所から始まる") { $0.n("t") > 118 } }
+            // どこまで見たかは15秒ごとに覚える。20秒を過ぎてから止める
+            see("\(name): しばらく見る", 60) { $0.n("t") > (name == "プライム" ? 145 : 45) }
+            let t = now.n("t")
+            tell("drop")
+            pause(1)
+            see("\(name): 止められても、見ていた所からひとりでに開き直す", 60) { $0.ready && $0.full && $0.n("t") > t - 20 && $0.n("t") < t + 40 }
+            shot("fukki-\(name == "Netflix" ? "nf" : "pv")")
+        }
+    }
+
     /// 指の知らせが、ページへどう届くかの記録(形を少しずつ変えた場所を、2回押し・1回押しする)
     func test0Yubi() {
         start(["FUTA_PAGE": "test/yubi.html"])

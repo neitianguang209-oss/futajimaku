@@ -53,6 +53,8 @@
     mount.append(box);
     const video = box.querySelector('video');
     video.src = '/fake/silence.wav';
+    const from = +new URLSearchParams(location.search).get('t'); // 「続きから」の住所で開いたとき
+    if (from && !n) video.addEventListener('loadedmetadata', () => (video.currentTime = from), { once: true });
     const man = manifest(m);
     const sid = 'watch-' + ++n;
     // 広告入りプラン: 動画の時刻には、頭に入った広告の長さ(30秒)が足されている

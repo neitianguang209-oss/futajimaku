@@ -54,6 +54,12 @@
     v.play().catch((e) => calls.push(['noplay', e.name]));
   }
   document.getElementById('go').onclick = () => start('amzn1.dv.gti.0001');
+  // 「続きから」の住所で開いたとき(本番と同じ autoplay と t)
+  if (Q.get('autoplay')) start('amzn1.dv.gti.0001').then(() => {
+    const v = window.site.v;
+    const go = () => (v.currentTime = +Q.get('t') || 0);
+    v.readyState ? go() : v.addEventListener('loadedmetadata', go, { once: true });
+  });
   // ページの上で勝手に流れる予告編(本編とまちがえてはいけない)
   const pr = document.createElement('video');
   pr.src = '/fake/short.wav';
