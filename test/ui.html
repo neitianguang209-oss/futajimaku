@@ -425,6 +425,16 @@
     const rows = [...root.querySelectorAll('.row')];
     ok('一覧の数', rows.length, 5);
     ok('いまの行に印', rows.findIndex((r) => r.classList.contains('now')), 3);
+    const shown = () => rows.map((r, i) => (getComputedStyle(r).display === 'none' ? -1 : i)).filter((i) => i >= 0);
+    ok('いまの文と、前後2行だけ', shown(), [1, 2, 3, 4]);
+    const kept0 = saved.length;
+    rows[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 }));
+    await sleep(620);
+    rows[2].dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 5, clientY: 5 }));
+    rows[2].click();
+    ok('長押しでお気に入り。その「押した」では、飛ばない', [saved.length - kept0, rows[2].classList.contains('kept'), take()], [1, true, '']);
+    rows[2].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 }));
+    rows[2].dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 5, clientY: 5 }));
     rows[4].click();
     ok('行を押すと、そこから', take(), 'seek 19.90,play');
     go(20.5);
@@ -457,11 +467,11 @@
     ui.tick();
     ok('広告が終わると、一覧がまた出る', [!!T.room, $('.panel').classList.contains('on'), prefs.list], [true, true, true]);
     btn('設定').click();
-    ok('設定も、動画のとなりに出る', [$('.panel .ph').textContent, !!T.room], ['設定', true]);
+    ok('設定も、動画のとなりに出る', [$('.panel .ph span').textContent, !!T.room], ['設定', true]);
     tap(200, 60);
-    ok('設定は、外をさわると閉じて、一覧に戻る', $('.panel.on .ph').textContent, '字幕の一覧');
+    ok('設定は、外をさわると閉じて、一覧に戻る', $('.panel.on .ph span').textContent, '字幕の一覧');
     ui.setSubs(a, b);
-    ok('字幕が入れ替わっても、一覧は出たまま', [$('.panel.on .ph').textContent, root.querySelectorAll('.panel .row').length], ['字幕の一覧', 5]);
+    ok('字幕が入れ替わっても、一覧は出たまま', [$('.panel.on .ph span').textContent, root.querySelectorAll('.panel .row').length], ['字幕の一覧', 5]);
     btn('字幕の一覧').click();
     ok('一覧のボタンでも閉じる。動画は画面いっぱいに戻る', [$('.panel').classList.contains('on'), T.room, prefs.list], [false, null, false]);
     take();
@@ -530,14 +540,19 @@
 
     // 速さ
     btn('速さ').click();
-    ok('速さ 1→0.85', [T.rate, $('.chip').textContent, prefs.rate], [0.85, '0.85×', 0.85]);
+    ok('速さを押すと、選ぶ札が出る', [...root.querySelectorAll('.speeds.on button')].map((x) => x.textContent), ['0.5倍', '0.75倍', '1倍', '1.25倍', '1.5倍']);
+    btn('1.25倍').click();
+    ok('選ぶと速さが変わって、札は閉じる', [T.rate, $('.chip').textContent, !!$('.speeds.on')], [1.25, '1.25×', false]);
+    btn('速さ').click();
+    btn('0.75倍').click();
+    ok('もう一度押せば、また変えられる', [T.rate, $('.chip').textContent, prefs.rate], [0.75, '0.75×', 0.75]);
     go(20.6);
     take();
     btn('ゆっくり').click();
     ok('ゆっくりは 0.7', take().split(',')[0], 'rate 0.7');
     await sleep(520);
     go(22);
-    ok('終わると、選んでいた速さへ戻る', T.rate, 0.85);
+    ok('終わると、選んでいた速さへ戻る', T.rate, 0.75);
 
     // 1つの訳が、英語2枚にまたがる
     const C1 = [{ s: 1, e: 3, t: 'I wanted to say' }, { s: 3, e: 5, t: 'that I am sorry.' }, { s: 6, e: 7, t: 'Okay.' }];
@@ -611,7 +626,7 @@
     root.querySelector('.nm').click();
     btn('登場人物を見る').click();
     const people = () => [...root.querySelectorAll('.pp b')].map((x) => x.textContent);
-    ok('登場人物は、いままでに話した人だけ', [$('.ph').textContent, people()], ['登場人物', ['ジョン']]);
+    ok('登場人物は、いままでに話した人だけ', [$('.ph span').textContent, people()], ['登場人物', ['ジョン']]);
     take();
     shut();
     ok('閉じると続きから(登場人物)', take(), 'play');

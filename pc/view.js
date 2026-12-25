@@ -1076,9 +1076,18 @@ svg .f { fill: currentColor; }
 .opts button { min-height: 38px; padding: 0 13px; border-radius: 10px; background: var(--key); font-size: 14px; font-weight: 600; display: flex; align-items: center; }
 .opts button.on { background: var(--onb); color: var(--ont); font-weight: 700; }
 .set p, .body > p { margin: 7px 0 0; font-size: 12px; line-height: 1.5; opacity: var(--dim); }
-.row { display: block; width: 100%; padding: 9px 10px; border-radius: 10px; }
-.row div { font-size: 15px; font-weight: 600; line-height: 1.4; }
-.row div + div { font-size: 13px; font-weight: 500; opacity: .72; margin-top: 2px; }
+.row { display: block; width: 100%; padding: 8px 9px; border-radius: 10px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.row div { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.row div + div { font-size: 12px; font-weight: 500; opacity: .72; margin-top: 2px; }
+/* ふだんの一覧は、いまの文と前後2行だけ。動画といっしょに流れていく */
+.short .row:not(.near) { display: none; }
+.row.kept { box-shadow: inset 3px 0 0 var(--mk); }
+.ph button.all { min-height: 30px; padding: 0 10px; border-radius: 8px; background: var(--key); font-size: 12px; font-weight: 700; }
+/* 速さを選ぶ */
+.speeds { position: absolute; right: var(--r); bottom: calc(var(--b) + 52px); display: none; gap: 6px; padding: 7px; border-radius: 14px; background: rgba(0,0,0,.82); }
+.speeds.on { display: flex; }
+.speeds button { min-width: 46px; height: 40px; border-radius: 10px; background: rgba(255,255,255,.14); color: #fff; font-size: 14px; font-weight: 700; }
+.speeds button.on { background: var(--accent); color: #1a1408; }
 .row.now { background: var(--now); }
 .row:active { background: var(--tap); }
 .row .nr { font-size: 12.5px; opacity: var(--dim); font-feature-settings: 'palt'; }
@@ -1126,14 +1135,14 @@ svg .f { fill: currentColor; }
 
   // who=だれのセリフかを出す、easy=英語のむずかしさ(0 そのまま・1 高校・2 中学)、light=明るさ(アプリが覚えないときだけ使う)、
   // idiom=熟語に線を引く、list=字幕の一覧を出したままにしている、hint=9 なら、単語を押したことがある。tips・tipDay=単語の案内を出した日の数と、最後の日
-  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1, who: true, easy: 0, idiom: true, list: false, light: 'auto', hint: 0, tips: 0, tipDay: '' };
+  const PREFS = { mode: 'both', size: 1, look: 'edge', lift: 0, sfx: true, rate: 1, who: true, easy: 0, idiom: true, list: false, all: false, light: 'auto', hint: 0, tips: 0, tipDay: '' };
   const SIZES = [
     [0.86, '小'],
     [1, '中'],
     [1.18, '大'],
     [1.36, '特大'],
   ];
-  const RATES = [0.5, 0.7, 0.85, 1, 1.25, 1.5];
+  const RATES = [0.5, 0.75, 1, 1.25, 1.5];
   const SLOW = 0.7;
   const LATE = 0.3; // 人の指は、決めてからこれくらい(秒)おくれて届く
   const HUES = ['#ffd27f', '#8fd8ff', '#a8eb9c', '#ffadc4', '#cdb8ff', '#f3f08a', '#7fe6d2', '#ffb48a']; // 人ごとの色
@@ -1200,16 +1209,17 @@ svg .f { fill: currentColor; }
     const tAll = el('span', '', '0:00');
     const bub = el('em');
     const seek = el('div', 'seek', el('i'), el('i', 'done'), el('u'), bub);
-    const bRate = button('chip', '速さ', () => cycleRate(), '1.0×');
+    const bRate = button('chip', '速さ', () => pickRate(), '1.0×');
     const bottom = el('div', 'bottom', tNow, seek, tAll, bRate, env.full ? button('ib', '全画面', () => env.full(), icon('full')) : null);
     const card = el('div', 'card');
     const panel = el('div', 'panel');
     const toastEl = el('div', 'toast');
+    const speeds = el('div', 'speeds');
     const extra = el('div', 'extra');
     const note = button('note', '字幕の画面に戻る', () => restBy === 'hand' && setRest(false, true), '');
     const hopL = el('div', 'hop l');
     const hopR = el('div', 'hop r');
-    const scene = el('div', 'scene', touch, el('div', 'shade t'), el('div', 'shade d'), hopL, hopR, subs, left, right, midb, top, bottom, extra, card, toastEl);
+    const scene = el('div', 'scene', touch, el('div', 'shade t'), el('div', 'shade d'), hopL, hopR, subs, left, right, midb, top, bottom, speeds, extra, card, toastEl);
     wrap.append(scene, panel, note);
     sh.append(wrap);
     let swept = false; // 指でなぞって送ったあとか(一覧が自分で動く分とは分ける)
@@ -1225,7 +1235,7 @@ svg .f { fill: currentColor; }
     function land(p, t) {
       from = { id: p.identifier, x: p.clientX, y: p.clientY };
       // 設定・一覧・丸いボタン・帯の上は、そのまま押せる
-      aim = [panel, left, right, top, midb, bottom].some((x) => x.contains(t)) ? null : barGone(from) || missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
+      aim = [panel, left, right, top, midb, bottom, speeds].some((x) => x.contains(t)) ? null : barGone(from) || missed(from.x, from.y) || (t === touch ? near(from.x, from.y) : null);
     }
     wrap.addEventListener('touchstart', (e) => land(e.changedTouches[0], e.target), { passive: true, capture: true });
     wrap.addEventListener('pointerdown', (e) => e.pointerType === 'mouse' && land(e, e.target), true);
@@ -1262,6 +1272,7 @@ svg .f { fill: currentColor; }
       if (show && sel) return; // カードを出しているあいだは出さない(字幕が上がって、カードの下に隠れる)
       if (show !== barsOn()) keepOld(); // 字幕の高さが変わる。もう指を伸ばしているかもしれない
       wrap.classList.toggle('bars', show);
+      if (!show) speeds.classList.remove('on');
       clearTimeout(barT);
       if (show && !keep) {
         barT = setTimeout(() => {
@@ -1297,11 +1308,17 @@ svg .f { fill: currentColor; }
       put(bRate, (Number.isInteger(rate) ? rate.toFixed(1) : String(rate)) + '×');
       bRate.classList.toggle('lit', rate !== 1);
     }
-    function cycleRate() {
-      // 押すたびに 1 → 0.85 → 0.7 → 0.5 → 1.25 → 1.5 → 1(ゆっくりを先に)
-      const order = [1, 0.85, 0.7, 0.5, 1.25, 1.5];
-      setRate(order[(order.indexOf(rate) + 1) % order.length] || 1);
-      bars(true);
+    // 「速さ」を押すと選ぶ札が出る。選ぶと閉じる
+    function pickRate() {
+      if (speeds.classList.contains('on')) return void speeds.classList.remove('on');
+      speeds.replaceChildren(...RATES.map((r) => button(r === rate ? 'on' : '', r + '倍', () => {
+        speeds.classList.remove('on');
+        endLoop();
+        setRate(r);
+        bars(true, !ad.playing());
+      }, r + '倍')));
+      speeds.classList.add('on');
+      bars(true, true);
     }
     function toggle() {
       closeWord(false);
@@ -2171,7 +2188,7 @@ svg .f { fill: currentColor; }
       const low = H > W;
       const turn = window.orientation; // iPhone の横向き。90=カメラの穴が左、-90=右
       const pr = Math.round(turn === 90 ? 20 * zoom : Math.max(14 * zoom, edge.r));
-      const dr = open && !low ? Math.round(Math.min(W * 0.46, Math.min(384 * zoom, Math.max(270 * zoom, W * 0.3)) + 16 * zoom + pr)) : 0;
+      const dr = open && !low ? Math.round(Math.min(W * 0.4, Math.min(360 * zoom, Math.max(230 * zoom, W * 0.27)) + 12 * zoom + pr)) : 0;
       const db = open && low ? Math.round(H * 0.56) : 0;
       for (const [k, v] of [['--dr', dr], ['--db', db], ['--pr', open && !low ? pr : 0]]) v ? host.style.setProperty(k, v + 'px') : host.style.removeProperty(k);
       wrap.classList.toggle('dock', open);
@@ -2359,7 +2376,7 @@ svg .f { fill: currentColor; }
         P.list = true;
         keep();
       }
-      const body = el('div', 'body');
+      const body = el('div', P.all ? 'body' : 'body short');
       if (!us.length) body.append(el('p', '', '字幕がまだありません'));
       if (!stay) roam = -1e9;
       for (const n of ['touchmove', 'wheel']) body.addEventListener(n, () => (roam = performance.now()), { passive: true });
@@ -2367,6 +2384,7 @@ svg .f { fill: currentColor; }
         const ja = P.mode !== 'a' && jaOf(u);
         const say = el('div');
         const b = button('row', '', () => {
+          if (pressedLong) return;
           roam = -1e9;
           pressed.at = -1e9;
           closeWord(false);
@@ -2375,6 +2393,8 @@ svg .f { fill: currentColor; }
           ad.play();
           shown = '';
         }, say, ja ? el('div', '', ja) : null);
+        longPress(b, () => keepRow(u, b));
+        if (kept.has(keyOf(u))) b.classList.add('kept');
         b.removeAttribute('aria-label');
         b.fill = () => say.replaceChildren(...lineOf(u)); // 名前は、あとから届くことがある
         b.fill();
@@ -2382,9 +2402,44 @@ svg .f { fill: currentColor; }
         return b;
       });
       openPanel('list', '字幕の一覧', body);
+      const ph = panel.querySelector('.ph');
+      ph.insertBefore(button('all', P.all ? '前後だけにする' : 'ぜんぶ見る', () => {
+        P.all = !P.all;
+        keep();
+        openList();
+      }, P.all ? '前後だけ' : 'ぜんぶ'), ph.lastChild);
       listRows = rows;
       if (stay) body.scrollTop = y;
       markList(ad.time(), true);
+    }
+    // 行を長く押すと、お気に入り(保存した表現)に入る。もう一度長く押すと外れる
+    const kept = new Map(); // 文 → 保存した番号つきの中身
+    const keyOf = (u) => u.s + '|' + textOf(u);
+    let pressedLong = false; // 長く押したあとに遅れて届く「押した」は捨てる
+    function longPress(b, f) {
+      let t = 0;
+      let at = null;
+      const stop = () => clearTimeout(t);
+      b.addEventListener('pointerdown', (e) => {
+        pressedLong = false;
+        at = { x: e.clientX, y: e.clientY };
+        stop();
+        t = setTimeout(() => {
+          pressedLong = true;
+          f();
+        }, 520);
+      });
+      b.addEventListener('pointermove', (e) => at && slid(e, at) && stop());
+      for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, stop);
+      b.addEventListener('touchend', (e) => pressedLong && e.cancelable && e.preventDefault(), true);
+    }
+    async function keepRow(u, b) {
+      buzz();
+      const k = keyOf(u);
+      const item = kept.get(k) || { word: '', lang: base(info.a && info.a.lang), line: textOf(u), ja: jaOf(u), t: u.s, ...ad.title() };
+      await toggleSave(item, { classList: { add: () => b.classList.add('kept'), remove: () => b.classList.remove('kept') } });
+      if (item.id) kept.set(k, item);
+      else kept.delete(k);
     }
     let marked = -1;
     let chased = true; // いまの行を追いかけているか
@@ -2395,6 +2450,7 @@ svg .f { fill: currentColor; }
       if (k === marked && !jump && (free === chased || !free)) return void (chased = free);
       chased = free;
       if (listRows[marked]) listRows[marked].classList.remove('now');
+      listRows.forEach((x, i) => x.classList.toggle('near', Math.abs(i - Math.max(0, k)) <= 2));
       marked = k;
       const r = listRows[k];
       if (!r) return;
@@ -3645,10 +3701,24 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = (a) => Math.round(a * 1000) / 1000;
     moved.v = v;
     moved.key = key;
-    moved.css = 'html.futa-on video.futa-pic.futa-pic{transform-origin:0 0!important;transform:translate(' + n((x - r.left) / f) + 'px,' + n((y - r.top) / f) + 'px) scale(' + n(s) + ')!important}';
-    const e = document.getElementById('futa-css');
-    if (e) e.textContent = FULL + hideCss + moved.css;
-    v.classList.add('futa-pic');
+    let tx = (x - r.left) / f;
+    let ty = (y - r.top) / f;
+    let k = s;
+    const put1 = () => {
+      moved.css = 'html.futa-on video.futa-pic.futa-pic{transform-origin:0 0!important;transform:translate(' + n(tx) + 'px,' + n(ty) + 'px) scale(' + n(k) + ')!important;translate:none!important;scale:none!important}';
+      const e = document.getElementById('futa-css');
+      if (e) e.textContent = FULL + hideCss + moved.css;
+      v.classList.add('futa-pic');
+    };
+    put1();
+    // サイトが自分で掛けていた変形(まん中寄せなど)は上の指定で消えるので、そのぶんずれる。実際の場所と大きさを量って合わせる
+    const now1 = v.getBoundingClientRect();
+    if (now1.width && (Math.abs(now1.left - x) > 1 || Math.abs(now1.top - y) > 1 || Math.abs(now1.width - r.width * s) > 1)) {
+      k = (s * (r.width * s)) / now1.width;
+      tx += (x - now1.left) / f;
+      ty += (y - now1.top) / f;
+      put1();
+    }
   }
 
   /* ---------- 浮いた小さなボタン(自動で開かなかったとき・いったん閉じたとき) ---------- */

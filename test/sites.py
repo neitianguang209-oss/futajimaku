@@ -518,6 +518,15 @@ def netflix_zure(b):
     box = "(() => { const v = FutaView.site.video().getBoundingClientRect(), p = FutaView.cur.ui.host.shadowRoot.querySelector('.panel').getBoundingClientRect(); return JSON.stringify([v.left, v.top, v.right, v.bottom, p.left, p.right, innerWidth, innerHeight, FutaView.site.video().currentTime].map((x) => Math.round(x))); })()"
     x = json.loads(c.f(box))
     c.check('一覧が右の端まであって、動画はその左に全部入る', x[5] == x[6] and x[2] <= x[4] + 1 and x[0] >= -1 and x[1] >= -1 and x[3] <= x[7] + 1 and x[2] - x[0] > 300, x)
+    # サイトが動画に自分で変形(まん中寄せなど)を掛けていても、下にずれて切れない
+    press(c, '字幕の一覧')
+    time.sleep(0.8)
+    c.f("FutaView.site.video().style.transform = 'translate(4%, 12%) scale(1.05)'")
+    press(c, '字幕の一覧')
+    time.sleep(1)
+    u = json.loads(c.f(box))
+    c.check('サイトの変形があっても、動画は一覧の左に全部入る', u[2] <= u[4] + 1 and u[0] >= -1 and u[1] >= -1 and u[3] <= u[7] + 1 and u[2] - u[0] > 300, u)
+    c.f("FutaView.site.video().style.transform = ''")
     c.f("FutaView.cur.ui.host.shadowRoot.querySelectorAll('.panel .row')[5].click()")
     time.sleep(1)
     y = json.loads(c.f(box))

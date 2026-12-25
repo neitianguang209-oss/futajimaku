@@ -72,7 +72,7 @@ def rpc(u, req):
     if b.get('p_key') != 'test-key':
         return 400, head, json.dumps({'message': 'bad key'})
     if b.get('p_action') == 'load':
-        r = json.dumps({'words': [w for w in WORDS if w['id'] not in gone], 'watch': CLOUD, 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
+        r = json.dumps({'words': [w for w in WORDS if w['id'] not in gone], 'watch': CLOUD, 'shows': [{'title': '作品A', 'category': 'drama', 'status': 'watching', 'note': 'シーズン1 第2話', 'netflix': True, 'prime': False}] + [{'title': '気になる' + str(i), 'category': 'movie', 'status': 'unwatched', 'note': None, 'netflix': False, 'prime': i == 3} for i in range(9)], 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
         time.sleep(slow['load'])
         return 200, head, r
     if slow['bad']:
@@ -139,7 +139,7 @@ def main():
         t = tab('test-key')
         t.shot(os.path.join(OUT, 'h1.png'))
         check('アプリの鍵がページにも入る', t.js("localStorage.getItem('jibun-note:key')") == 'test-key')
-        rows = json.loads(t.js("JSON.stringify([...document.querySelectorAll('.go')].map((x) => x.className + ' ' + x.querySelector('.t').textContent + ' ' + x.querySelector('.p').textContent))"))
+        rows = json.loads(t.js("JSON.stringify([...document.querySelectorAll('.half .go')].map((x) => x.className + ' ' + x.querySelector('.t').textContent + ' ' + x.querySelector('.p').textContent))"))
         check('続きから: 新しい順・見終わりは出ない・クラウドのほうが新しければそちら', len(rows) == 2 and 'youtube' in rows[0] and 'あと4分' in rows[0] and 'netflix' in rows[1] and 'あと24分' in rows[1], rows)
         t.js("document.querySelector('.go.youtube > button').click()")
         c = json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'open'))"))

@@ -33,6 +33,9 @@
   let info = null; // アプリからの知らせ(ブラウザでは null)
   let words = store.get('words', []);
   let cloud = store.get('watch', []);
+  let shows = store.get('shows', []); // みるもの(映画・ドラマ・アニメのリスト)の、まだ見終わっていない作品
+  let tab = ''; // 'watching'=視聴中・'want'=気になる
+  let many = 6;
   let known = false; // 「覚えた」のほうを見ているか
   let mask = store.get('mask', false);
   let max = 30;
@@ -118,6 +121,8 @@
       cloud = j.watch || [];
       store.set('words', words);
       store.set('watch', cloud);
+      shows = j.shows || [];
+      store.set('shows', shows);
       loaded = true;
       fail = '';
     } catch (e) {
@@ -170,7 +175,8 @@
   const setup = h('section');
   const cont = h('section', { class: 'half' });
   const list = h('section');
-  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, setup, cont, list);
+  const shelf = h('section');
+  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, setup, cont, shelf, list);
 
   function paintSites() {
     const s = q.value.trim();
@@ -231,6 +237,35 @@
     const m = Math.max(1, Math.round((x.dur - x.t) / 60));
     return 'あと' + (m >= 60 ? Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '') : m + '分');
   };
+  // みるもののリストから、そのまま探して開く。Netflix・プライムで見ると、リストの側にも記録される
+  function paintShows() {
+    shelf.replaceChildren();
+    if (!shows.length || !key()) return;
+    const on = shows.filter((x) => x.status === 'watching');
+    const want = shows.filter((x) => x.status !== 'watching').sort((a, b) => (b.netflix || b.prime) - (a.netflix || a.prime));
+    const now = tab || (on.length ? 'watching' : 'want');
+    const xs = now === 'watching' ? on : want;
+    const pill = (k, label, n) => h('button', { class: 'pill' + (now === k ? ' on' : ''), type: 'button', 'aria-pressed': now === k ? 'true' : 'false', onclick: () => ((tab = k), (many = 6), paintShows()) }, label + ' ' + n);
+    const open = (x) => {
+      const last = store.get('last', 'netflix');
+      const k = x.netflix ? 'netflix' : x.prime ? 'prime' : last === 'prime' ? 'prime' : 'netflix';
+      go(k, FIND[k](encodeURIComponent(x.title)));
+    };
+    shelf.append(
+      h('h2', null, 'みるもの'),
+      h('div', { class: 'picks' }, pill('watching', '視聴中', on.length), pill('want', '気になる', want.length)),
+      h('div', { class: 'card' },
+        xs.slice(0, many).map((x) => {
+          const k = x.netflix ? 'netflix' : x.prime ? 'prime' : '';
+          return h('div', { class: 'go ' + k },
+            h('button', { type: 'button', onclick: () => open(x) },
+              h('span', { class: 'tile' }, k === 'netflix' ? 'N' : k === 'prime' ? 'P' : icon('search', 17)),
+              h('span', { class: 'tx' }, h('span', { class: 't' }, x.title), h('span', { class: 'p' }, h('span', null, x.note || (k ? '見放題' : 'Netflix で探す'))))));
+        }),
+        xs.length ? '' : h('div', { class: 'set' }, h('p', null, 'いまはありません')),
+        xs.length > many ? h('button', { class: 'more', type: 'button', onclick: () => ((many += 20), paintShows()) }, 'もっと見る') : ''),
+    );
+  }
   function paintWatch() {
     const xs = watching();
     cont.replaceChildren();
@@ -356,6 +391,7 @@
     paintSites();
     paintSetup();
     paintWatch();
+    paintShows();
     paintWords();
   }
 
@@ -406,7 +442,9 @@
     ['左の「もう一度」', '1回押すと今の文の頭から。続けて2回押すと1つ前の文。長押しで、やめるまでくり返し。'],
     ['左の「ゆっくり」', 'その文だけを頭からゆっくり流します。終わると、もとの速さに戻ります。'],
     ['右の「調べる」「次へ」', '「調べる」は動画を止めて、その文の意味・熟語・文のつくり・例文を出します。「次へ」は次の文へ。'],
-    ['字幕の一覧', '上の帯の横線の絵を押すと、右(たて向きでは下)に字幕がならびます。動画は小さくなって、となりに全部見えたまま。行を押すと、そこから流れます。'],
+    ['字幕の一覧', '上の帯の横線の絵を押すと、右(たて向きでは下)に、いまの文と前後2行が出ます(「ぜんぶ」で全部)。行を押すとそこから流れ、長押しするとお気に入り(保存した表現)に入ります。'],
+    ['速さ', '下の帯の右の「1.0×」を押すと、0.5〜1.5倍から選べます。'],
+    ['みるもの', 'ホームに「みるもの」のリストが出ます。Netflix・プライムで5分より長く見ると、「視聴中」や何話まで見たかが記録され、映画を最後まで見ると「見た」になります。リストに無い作品は、自動で足します。'],
     ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
     ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
     ['字幕の下の線', '線が付いているのは、熟語や決まり文句です。押すと、まとめて意味が出ます。もう1回押すと、その単語だけ。'],

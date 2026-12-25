@@ -142,3 +142,6 @@ a.btn { text-decoration: none; }
 :root .akt-in { background: light-dark(#ffffff, #1f1c19); color: light-dark(#2b2620, #eee7dc); border-color: light-dark(#d8cfc2, #4a433b); }
 :root .akt-later { background: light-dark(#ece5da, #3a342e); color: light-dark(#4d453c, #ddd3c6); }
 :root .akt-err { color: light-dark(#b23a2a, #f08c78); }
+.picks { display: flex; gap: 8px; margin: 0 0 9px; }
+.more { display: block; width: 100%; min-height: 44px; font-size: 13.5px; font-weight: 700; color: var(--ink2); border-top: 1px solid var(--line); }
+.go .p span:only-child { margin-left: 0; }

@@ -98,10 +98,24 @@ html.futa-full .futa-up { transform: none !important; translate: none !important
     const n = (a) => Math.round(a * 1000) / 1000;
     moved.v = v;
     moved.key = key;
-    moved.css = 'html.futa-on video.futa-pic.futa-pic{transform-origin:0 0!important;transform:translate(' + n((x - r.left) / f) + 'px,' + n((y - r.top) / f) + 'px) scale(' + n(s) + ')!important}';
-    const e = document.getElementById('futa-css');
-    if (e) e.textContent = FULL + hideCss + moved.css;
-    v.classList.add('futa-pic');
+    let tx = (x - r.left) / f;
+    let ty = (y - r.top) / f;
+    let k = s;
+    const put1 = () => {
+      moved.css = 'html.futa-on video.futa-pic.futa-pic{transform-origin:0 0!important;transform:translate(' + n(tx) + 'px,' + n(ty) + 'px) scale(' + n(k) + ')!important;translate:none!important;scale:none!important}';
+      const e = document.getElementById('futa-css');
+      if (e) e.textContent = FULL + hideCss + moved.css;
+      v.classList.add('futa-pic');
+    };
+    put1();
+    // サイトが自分で掛けていた変形(まん中寄せなど)は上の指定で消えるので、そのぶんずれる。実際の場所と大きさを量って合わせる
+    const now1 = v.getBoundingClientRect();
+    if (now1.width && (Math.abs(now1.left - x) > 1 || Math.abs(now1.top - y) > 1 || Math.abs(now1.width - r.width * s) > 1)) {
+      k = (s * (r.width * s)) / now1.width;
+      tx += (x - now1.left) / f;
+      ty += (y - now1.top) / f;
+      put1();
+    }
   }
 
   /* ---------- 浮いた小さなボタン(自動で開かなかったとき・いったん閉じたとき) ---------- */
