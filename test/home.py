@@ -68,9 +68,13 @@ def rpc(u, req):
     if req['method'] == 'OPTIONS':
         return 200, head, ''
     b = json.loads(req.get('postData') or '{}')
-    sent.append((u.rsplit('/', 1)[-1], b))
+    if u.rsplit('/', 1)[-1] == 'futa_api':
+        sent.append(('futa_api', b))
     if b.get('p_key') != 'test-key':
         return 400, head, json.dumps({'message': 'bad key'})
+    if u.endswith('entame_api'):
+        base = {'title_aliases': [], 'region': 'overseas', 'genre': '', 'priority': 'B', 'commonness': 1, 'watch_target': 1, 'watched_count': 0, 'hidden': False, 'availability': {}, 'category': 'drama', 'poster_url': None}
+        return 200, head, json.dumps({'works': [{**base, 'id': 'a', 'title': '視聴中の作品', 'status': 'watching'}, {**base, 'id': 'b', 'title': '気になる作品', 'status': 'unwatched'}, {**base, 'id': 'c', 'title': '見た作品', 'status': 'watched', 'category': 'movie'}], 'log': [], 'history': [], 'plans': [], 'now': '2026-12-25T00:00:00Z'}, ensure_ascii=False)
     if b.get('p_action') == 'load':
         r = json.dumps({'words': [w for w in WORDS if w['id'] not in gone], 'watch': CLOUD, 'shows': [{'title': '作品A', 'category': 'drama', 'status': 'watching', 'note': 'シーズン1 第2話', 'netflix': True, 'prime': False}] + [{'title': '気になる' + str(i), 'category': 'movie', 'status': 'unwatched', 'note': None, 'netflix': False, 'prime': i == 3} for i in range(9)], 'now': '2026-12-23T00:00:00Z'}, ensure_ascii=False)
         time.sleep(slow['load'])
@@ -122,7 +126,7 @@ def main():
     def pick(t, label):
         """設定の「明るさ」を選んで、そこの説明を返す"""
         t.js("document.querySelector('.sheet') || document.querySelector('[aria-label=\"設定と使い方\"]').click()")
-        v = t.js("(() => { const x = [...document.querySelectorAll('.sheet h3')].find((x) => x.textContent === '明るさ').parentElement; [...x.querySelectorAll('button')].find((b) => b.textContent === '%s').click(); return (x.querySelector('.fine') || {}).textContent || ''; })()" % label)
+        v = t.js("(() => { const x = [...document.querySelectorAll('.sheet h3')].find((x) => x.textContent === 'ホームの明るさ').parentElement; [...x.querySelectorAll('button')].find((b) => b.textContent === '%s').click(); return (x.querySelector('.fine') || {}).textContent || ''; })()" % label)
         time.sleep(0.4)
         return v
 
@@ -236,6 +240,8 @@ def main():
 
         # 合言葉がまだ・暗い画面・小さい iPhone
         t = tab('', w=320, h=568, dark=True)
+        t.js("localStorage['futajimaku:home'] = '\"dark\"'")
+        again(t)
         t.shot(os.path.join(OUT, 'h6.png'))
         check('合言葉が無いときは、案内が出る', t.js("document.querySelector('.note .btn.main') ? 1 : 0"))
         r = skins(t, '.main')
@@ -260,85 +266,75 @@ def main():
         t = tab('test-key', w=820, h=1180, dark=True)
         t.shot(os.path.join(OUT, 'h9.png'))
 
-        # 明るさ。古いアプリ(いまの iPhone に入っている物)では、このページだけに効かせる
-        L, D = '#f2f2f0', '#000000'
-        for dark, label, own, want, v in ((True, 'ライト', D, L, 'light'), (False, 'ダーク', L, D, 'dark')):
-            n = f'端末が{"ダーク" if dark else "ライト"}で{label}: '
-            t = tab('test-key', dark=dark)
-            check(n + '選ぶまでは端末のまま・上の帯なし', seen(t) == [own, own, L + ',' + D] and t.js('__first') == 'light dark', [seen(t), t.js('__first')])
-            fine = pick(t, label)
-            x = [own, want, want + ',' + want]
-            check(n + '画面が変わる・時計の後ろは端末の側の色', seen(t) == x, seen(t))
-            check(n + '古いアプリには頼まず、説明も「この画面」', not told(t) and fine.startswith('この画面の明るさです。'), [told(t), fine])
-            t.js("document.querySelector('.sheet').scrollTop = 560")
-            time.sleep(0.2)
-            t.shot(os.path.join(OUT, v + '-set.png'))
-            again(t)
-            check(n + '開き直しても覚えていて、描く前から選んだ色', seen(t) == x and t.js('__first') == v, [seen(t), t.js('__first')])
-            t.shot(os.path.join(OUT, v + '-home.png'))
-            t.js("Aikotoba.ask(); document.querySelector('.akt-go').click()")
-            time.sleep(0.4)
-            r = t.js(READ + "('.akt-box')")
-            check(n + '合言葉の窓も選んだ明るさで、どの字も読める', not r[0] and r[1] == 8 and (r[2] > 0.8 if v == 'light' else r[2] < 0.05), r)
-            t.shot(os.path.join(OUT, v + '-pass.png'))
-            t.js("document.querySelector('.akt-later').click()")
-            t.js("[...document.querySelectorAll('h2 .pill')].pop().click()")
-            r = skins(t, '.main')
-            t.js("document.querySelector('.word [aria-label=\"覚えた\"]').click()")
-            r2 = skins(t, '.toast')
-            check(n + '5つの色のどれでも、選んだボタンも知らせも読める', not r[0] and r[1] > 25 and not r2[0] and r2[1] == 2, [r, r2])
-            device(t, not dark)
-            time.sleep(0.2)
-            check(n + '端末も同じ明るさに変われば、帯は消える', seen(t) == [want, want, x[2]], seen(t))
-            device(t, dark)
-            pick(t, '自動')
-            check(n + '自動に戻すと端末に従い、帯も消える', seen(t) == [own, own, L + ',' + D], seen(t))
-            device(t, not dark)
-            time.sleep(0.2)
-            check(n + '自動のまま端末が変わると、ついていく', seen(t) == [want, want, L + ',' + D] and not told(t), seen(t))
-            check(n + '例外なし', not t.logs, t.logs)
-        # 明るさを受け取れる新しいアプリに替えると、アプリの値が正
+        # 下のタブ
         t = tab('test-key')
-        pick(t, 'ライト')
-        t.js("sessionStorage.look = 'dark'")
-        again(t)
-        check('新しいアプリ: このページの控えより、アプリの値', seen(t) == [D, D, D + ',' + D] and t.js("localStorage['futajimaku:light']") == '""' and not told(t), [seen(t), told(t)])
-        fine = pick(t, 'ライト')
-        pick(t, '自動')
-        pick(t, 'ダーク')
-        check('新しいアプリ: 変えたら送る・説明は「アプリ全体」・上の帯なし', told(t) == ['light', 'auto', 'dark'] and fine == 'アプリ全体に効きます。' and seen(t)[0] == D, [told(t), fine, seen(t)])
-        t.js("__info.look = 'auto'; futaShown()")
-        time.sleep(0.4)
-        check('新しいアプリ: アプリの側で変われば、ついていく', seen(t) == [L, L, L + ',' + D] and len(told(t)) == 3, seen(t))
-        # 字幕の画面のほうで変えたとき。アプリの窓の明るさは、端末の設定のかわりにページへ届く
-        pick(t, 'ライト')
-        t.js("__info.look = sessionStorage.look = 'dark'")
-        device(t, True)
-        time.sleep(0.2)
-        check('新しいアプリ: ほかの画面で変えると、アプリに聞き直す前から新しい色', seen(t)[:2] == [D, D], seen(t))
-        again(t)
-        check('新しいアプリ: ほかの画面で変えたあとに開いても、前の色から始まらない', t.js('__first') == 'light dark' and seen(t) == [D, D, D + ',' + D], [t.js('__first'), seen(t)])
-        # 古いアプリで選んであった分は、入れ替えたときに1回だけ渡す(アプリのほうでは、まだ選んでいないとき)
+        root = "document.getElementById('listHost').shadowRoot"
+        check('下のタブが5つ', t.until(root + ".querySelectorAll('.tabbar > *').length === 5 ? 1 : 0", 20))
+        labels = t.js("[..." + root + ".querySelectorAll('.tabbar > *')].map((x) => x.textContent.trim()).join()")
+        check('順番は 見る・探す・追加・気になる・見た', labels == '見る,探す,追加,気になる,見た', labels)
+        def go(v):
+            t.js("location.hash = '#/%s'" % v)
+            time.sleep(0.7)
+            t.shot(os.path.join(OUT, 'tab-' + v + '.png'))
+            return t.js("JSON.stringify([...document.querySelectorAll('#app > *')].filter((x) => x.offsetParent !== null).map((x) => x.id || x.classList[0] || x.tagName))"), t.js(root + ".querySelector('.main').innerText")
+        v, x = go('watching')
+        check('見る: サービスと続きから・視聴中。保存した表現は出ない', 'sites' in v and 'half' in v and 'words' not in v and '視聴中の作品' in x, [v, x])
+        v, x = go('works')
+        check('探す: 検索の窓だけ', 'sites' not in v and 'words' not in v and t.js(root + ".querySelector('input[type=search]') ? 1 : 0"), [v, x])
+        t.js("(() => { const i = " + root + ".querySelector('input[type=search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '気になる'); i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+        time.sleep(0.5)
+        t.shot(os.path.join(OUT, 'tab-find.png'))
+        x = t.js(root + ".querySelector('.sugg').innerText")
+        check('探す: 名前で出る・サービスでも探せる', '気になる作品' in x and 'Netflixで探す' in x, x)
+        t.js("[..." + root + ".querySelectorAll('.openrow button')].find((b) => b.textContent === 'Netflixで探す').click()")
+        c = json.loads(t.js("JSON.stringify(__calls.filter((x) => x.name === 'open').pop())"))
+        check('Netflixで探すは、アプリで開く', c['body']['service'] == 'netflix' and 'search?q=' in c['body']['url'], c)
+        v, x = go('want')
+        check('気になる', '気になる作品' in x and 'sites' not in v and 'words' not in v, [v, x])
+        v, x = go('watched')
+        check('見た: 振り返りと保存した表現', '見た作品' in x and 'words' in v, [v, x])
+        t.js(root + ".querySelector('.addtab').click()")
+        time.sleep(0.6)
+        t.shot(os.path.join(OUT, 'tab-add.png'))
+        check('追加の窓が開く・後ろは動かない', t.js(root + ".querySelector('.sheet') ? 1 : 0") and t.js("document.body.classList.contains('noscroll')"))
+        wide = t.js("(() => [..." + root + ".querySelectorAll('*')].filter((x) => x.getBoundingClientRect().right > innerWidth + 1).map((x) => x.tagName + '.' + x.className).slice(0, 5).join())()")
+        check('リストが横にはみ出さない', not wide, wide)
+        check('例外なし(タブ)', not t.logs, t.logs)
+
+        # 明るさ。ホームは端末がダークでも最初はライト。字幕の画面とは別
+        L, D = '#f2f2f0', '#000000'
         t = tab('test-key', dark=True)
-        pick(t, 'ライト')
+        check('最初はライト', t.js('document.documentElement.dataset.light') == 'light' and t.js('__first') == 'light', [t.js('__first'), seen(t)])
+        check('端末がダークなら、時計の後ろは黒', seen(t)[:2] == [D, L], seen(t))
+        pick(t, 'ダーク')
+        check('ダークにできる', seen(t)[:2] == [D, D], seen(t))
+        again(t)
+        check('開き直しても覚えている', t.js('__first') == 'dark' and seen(t)[1] == D, [t.js('__first'), seen(t)])
+        pick(t, '自動')
+        device(t, False)
+        time.sleep(0.4)
+        check('自動は端末に従う', seen(t)[1] == L, seen(t))
+        t = tab('test-key')
         t.js("sessionStorage.look = 'auto'")
         again(t)
-        check('アプリを入れ替えても、選んだ明るさが残る', seen(t) == [L, L, L + ',' + L] and told(t) == ['light'], [seen(t), told(t)])
-        t.js("__info.look = 'auto'; futaShown()")
+        t.js("document.querySelector('[aria-label=\"設定と使い方\"]').click()")
         time.sleep(0.4)
-        check('渡すのは1回だけ', seen(t) == [D, D, L + ',' + D] and told(t) == ['light'], [seen(t), told(t)])
-        # 古いアプリの字幕の画面(設定)で選んであった分も、入れ替えたあとに残る。ほかの設定は変えない
-        t = tab('test-key', dark=True)
-        t.js("sessionStorage.look = 'auto'; sessionStorage.prefs = JSON.stringify({ light: 'light', size: 1.36, easy: 2 })")
-        again(t)
-        kept = lambda: json.loads(t.js("sessionStorage.prefs"))
-        check('字幕の画面で選んだ明るさも、アプリを入れ替えたあとに残る', seen(t) == [L, L, L + ',' + L] and told(t) == ['light'] and kept() == {'light': 'auto', 'size': 1.36, 'easy': 2}, [seen(t), told(t), kept()])
-        again(t)
-        check('その受け渡しも1回だけ', told(t) == [] and not t.js("__calls.some((x) => x.name === 'prefs')"), [told(t), kept()])
-        check('例外なし(新しいアプリ)', not t.logs, t.logs)
-        # ブラウザでは、このページだけ。説明も帯も要らない
-        t = tab(app=False, dark=True)
-        check('ブラウザ: ライトにできる・説明なし・帯なし', pick(t, 'ライト') == '' and seen(t) == [L, L, L + ',' + L], seen(t))
+        t.js("(() => { const x = [...document.querySelectorAll('.sheet h3')].find((x) => x.textContent === '字幕の画面の明るさ').parentElement; [...x.querySelectorAll('button')].find((b) => b.textContent === '黒').click(); })()")
+        time.sleep(0.4)
+        check('字幕の画面は黒にでき、ホームはライトのまま', told(t) == ['dark'] and t.js('document.documentElement.dataset.light') == 'light', told(t))
+        check('例外なし(明るさ)', not t.logs, t.logs)
+
+        # サービスの絵
+        png = io.BytesIO()
+        Image.new('RGB', (40, 20), (0, 120, 255)).save(png, 'PNG')
+        path = os.path.join(OUT, 'icon.png')
+        open(path, 'wb').write(png.getvalue())
+        t.js("(() => { const b = atob('%s'); const f = new File([Uint8Array.from(b, (c) => c.charCodeAt(0))], 'a.png', { type: 'image/png' }); const i = document.querySelector('.iconrow.netflix input'); const d = new DataTransfer(); d.items.add(f); i.files = d.files; i.dispatchEvent(new Event('change')); })()" % base64.b64encode(png.getvalue()).decode())
+        time.sleep(1)
+        last = [a for _, a in sent if a.get('p_action') == 'icon']
+        check('絵を選ぶと保存する', last and last[-1]['p_args']['service'] == 'netflix' and last[-1]['p_args']['data'].startswith('data:image/png;base64,'), last and last[-1]['p_args']['data'][:40])
+        check('四角に絵が出る', t.js("document.querySelector('.site.netflix .tile img') ? 1 : 0"))
+        t.shot(os.path.join(OUT, 'icons-set.png'))
     finally:
         b.close()
     return 0 if ok else 1

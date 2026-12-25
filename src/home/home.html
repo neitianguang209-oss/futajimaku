@@ -15,18 +15,29 @@
 <script>
 // 明るさは、最初に描く前に決める(あとから決めると、開いた瞬間に端末の側の色が見える)。空なら端末の設定(新しいアプリでは、アプリの窓の明るさ)に従う
 window.futaLight = (v) => {
-  document.documentElement.dataset.light = v || '';
+  v = v === 'auto' ? '' : v;
+  document.documentElement.dataset.light = v;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = (v || m.media).includes('dark') ? '#000000' : '#f2f2f0';
 };
-try {
-  futaLight(JSON.parse(localStorage.getItem('futajimaku:light')));
-} catch (e) {}
-// アプリの中。明るさを受け取れる新しいアプリだと分かったら、home.js が外す
+(() => {
+  const get = (k) => {
+    try {
+      return JSON.parse(localStorage.getItem('futajimaku:' + k));
+    } catch (e) {
+      return null;
+    }
+  };
+  futaLight(get('home') || (get('light') === 'dark' ? 'dark' : 'light'));
+})();
+// アプリの中。字幕の画面の明るさ(窓の明るさ)がホームと違うときは、時計の後ろに窓の側の色を敷く
 if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome) document.documentElement.dataset.old = '';
 </script>
 <style>
 /*{css}*/
 </style>
+<script type="importmap">
+{ "imports": { "react": "https://esm.sh/react@18.3.1", "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react", "htm": "https://esm.sh/htm@3.1.1" } }
+</script>
 <script data-app="ふたじまく">
 /*{aikotoba}*/
 </script>
@@ -36,5 +47,6 @@ if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandl
 <script>
 /*{js}*/
 </script>
+<script type="module" src="list/app.js"></script>
 </body>
 </html>

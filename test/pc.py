@@ -58,7 +58,12 @@ def home(u, r):
         return 404, {}, ''
     kind = {'html': 'text/html; charset=utf-8', 'json': 'application/json', 'js': 'text/javascript', 'png': 'image/png', 'zip': 'application/zip'}.get(p.rsplit('.', 1)[-1], 'text/plain')
     with open(f, 'rb') as x:
-        return 200, {'content-type': kind}, json.dumps({'version': newest['v']}) if newest and p == 'pc/manifest.json' else x.read()
+        if newest and p == 'pc/manifest.json':
+            return 200, {'content-type': kind}, json.dumps({'version': newest['v']})
+        body = x.read()
+        if p == 'index.html':  # 下のタブ(外から部品を読む)は、ここでは外へ出られないので抜く。test/home.py が確かめる
+            body = body.replace(b'<script type="module" src="list/app.js"></script>', b'')
+        return 200, {'content-type': kind}, body
 
 
 # 買い物のページ(5分より長い商品の動画がある)。字幕の画面を開いてはいけない
@@ -239,7 +244,7 @@ def ireru(c):
     t.js("document.querySelector('[aria-label=\"設定と使い方\"]').click()")
     s = t.js("document.querySelector('.sheet').innerText")
     c.check('設定は、パソコンに合う文', 'パソコン版 2026' in s and '2回で画面いっぱい' in s and 'ログインからやり直す' not in s and '横向きでは左' not in s and 'アプリ全体' not in s, s)
-    t.js("[...document.querySelectorAll('.sheet button')].find((x) => x.textContent === 'ダーク').click()")
+    t.js("[...document.querySelectorAll('.sheet button')].find((x) => x.textContent === '黒').click()")
     time.sleep(0.4)
     c.check('明るさを裏が覚える', c.back("store.get('look').then((k) => k.look)") == 'dark')
     c.check('例外なし(ホーム)', not t.logs, t.logs)
@@ -300,6 +305,7 @@ def netflix(c):
 def prime(c):
     """プライム・YouTube: 字幕が2つ。買い物のページでは何もしない"""
     t = c.open('https://www.amazon.co.jp/gp/video/detail/B0FAKE0001/?autoplay=1')
+    t.call('Page.bringToFront')  # 入れた直後にホームのタブが前に出ると、こちらが裏に回って動画が読まれない
     c.check('プライムでも字幕が2つ出る', t.until(READY, 20, W), t.logs)
     t.js('FutaView.site.seek(31)', W)
     time.sleep(1.2)

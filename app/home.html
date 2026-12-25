@@ -15,13 +15,21 @@
 <script>
 // 明るさは、最初に描く前に決める(あとから決めると、開いた瞬間に端末の側の色が見える)。空なら端末の設定(新しいアプリでは、アプリの窓の明るさ)に従う
 window.futaLight = (v) => {
-  document.documentElement.dataset.light = v || '';
+  v = v === 'auto' ? '' : v;
+  document.documentElement.dataset.light = v;
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = (v || m.media).includes('dark') ? '#000000' : '#f2f2f0';
 };
-try {
-  futaLight(JSON.parse(localStorage.getItem('futajimaku:light')));
-} catch (e) {}
-// アプリの中。明るさを受け取れる新しいアプリだと分かったら、home.js が外す
+(() => {
+  const get = (k) => {
+    try {
+      return JSON.parse(localStorage.getItem('futajimaku:' + k));
+    } catch (e) {
+      return null;
+    }
+  };
+  futaLight(get('home') || (get('light') === 'dark' ? 'dark' : 'light'));
+})();
+// アプリの中。字幕の画面の明るさ(窓の明るさ)がホームと違うときは、時計の後ろに窓の側の色を敷く
 if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.futaHome) document.documentElement.dataset.old = '';
 </script>
 <style>
@@ -169,10 +177,22 @@ a.btn { text-decoration: none; }
 :root .akt-in { background: light-dark(#ffffff, #1f1c19); color: light-dark(#2b2620, #eee7dc); border-color: light-dark(#d8cfc2, #4a433b); }
 :root .akt-later { background: light-dark(#ece5da, #3a342e); color: light-dark(#4d453c, #ddd3c6); }
 :root .akt-err { color: light-dark(#b23a2a, #f08c78); }
-.picks { display: flex; gap: 8px; margin: 0 0 9px; }
-.more { display: block; width: 100%; min-height: 44px; font-size: 13.5px; font-weight: 700; color: var(--ink2); border-top: 1px solid var(--line); }
-.go .p span:only-child { margin-left: 0; }
+/* 下のタブ(list/app.js が読めたときだけ、画面を分ける) */
+body.noscroll { overflow: hidden; }
+.main.tabbed { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); }
+.main.tabbed:not([data-tab='watching']) > .home { display: none; }
+.main.tabbed.keyed > .findbar, .main.tabbed:not([data-tab='watching']):not([data-tab='works']) > .findbar { display: none; }
+.main.tabbed:not([data-tab='watched']) > .words { display: none; }
+.main.tabbed:not(.keyed)[data-tab='watching'] > .words { display: block; }
+.tabbed .toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 82px); }
+.tile img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
+.iconrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.iconrow .n { flex: 1; min-width: 70px; font-size: 14px; font-weight: 700; }
+.iconrow .tile { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
 </style>
+<script type="importmap">
+{ "imports": { "react": "https://esm.sh/react@18.3.1", "react-dom/client": "https://esm.sh/react-dom@18.3.1/client?external=react", "htm": "https://esm.sh/htm@3.1.1" } }
+</script>
 <script data-app="ふたじまく">
 /* 自作アプリ共通の合言葉ログイン(どのアプリにも同じ中身のファイルを置く。正本は tools/aikotoba/aikotoba.js)
  *
@@ -444,9 +464,8 @@ a.btn { text-decoration: none; }
   let info = null; // アプリからの知らせ(ブラウザでは null)
   let words = store.get('words', []);
   let cloud = store.get('watch', []);
-  let shows = store.get('shows', []); // みるもの(映画・ドラマ・アニメのリスト)の、まだ見終わっていない作品
-  let tab = ''; // 'watching'=視聴中・'want'=気になる
-  let many = 6;
+  let icons = store.get('icons', {}); // Netflix・プライム・YouTube の四角に貼った絵(data:…)
+  let tab = 'watching'; // 下のタブ(list/app.js): watching=見る・works=探す・want=気になる・watched=見た
   let known = false; // 「覚えた」のほうを見ているか
   let mask = store.get('mask', false);
   let max = 30;
@@ -532,8 +551,7 @@ a.btn { text-decoration: none; }
       cloud = j.watch || [];
       store.set('words', words);
       store.set('watch', cloud);
-      shows = j.shows || [];
-      store.set('shows', shows);
+      setIcons(j.icons || {});
       loaded = true;
       fail = '';
     } catch (e) {
@@ -564,6 +582,63 @@ a.btn { text-decoration: none; }
     return u.href;
   }
 
+  /* ---------- サービスの絵 ---------- */
+
+  const mark = (k, s) => (icons[k] ? h('img', { src: icons[k], alt: '' }) : k === 'youtube' ? icon('play', s) : k === 'netflix' ? 'N' : 'P');
+  function setIcons(v) {
+    const changed = JSON.stringify(v) !== JSON.stringify(icons);
+    icons = window.futaIcons = v;
+    store.set('icons', icons);
+    if (changed) window.dispatchEvent(new Event('futaicons'));
+  }
+  window.futaIcons = icons;
+  // 写真や貼り付けた画像を、正方形の小さい絵にして保存する
+  async function putIcon(k, blob) {
+    let data = '';
+    if (blob) {
+      const url = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise((ok, ng) => {
+          const i = new Image();
+          i.onload = () => ok(i);
+          i.onerror = () => ng(new Error('画像を読めませんでした'));
+          i.src = url;
+        });
+        const c = document.createElement('canvas');
+        c.width = c.height = 128;
+        const r = Math.min(img.naturalWidth, img.naturalHeight);
+        c.getContext('2d').drawImage(img, (img.naturalWidth - r) / 2, (img.naturalHeight - r) / 2, r, r, 0, 0, 128, 128);
+        data = c.toDataURL('image/png');
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+    await send('icon', { service: k, data });
+    const next = { ...icons };
+    if (data) next[k] = data;
+    else delete next[k];
+    setIcons(next);
+    paint();
+  }
+  const pasted = async () => {
+    for (const it of await navigator.clipboard.read().catch(() => [])) {
+      const t = it.types.find((x) => x.startsWith('image/'));
+      if (t) return it.getType(t);
+    }
+    throw new Error('コピーした中に画像がありません');
+  };
+  function iconRows() {
+    return Object.keys(NAMES).map((k) => {
+      const tile = h('span', { class: 'tile' }, mark(k, 24));
+      const done = () => (tile.replaceChildren(mark(k, 24)), toast(NAMES[k] + ' の絵を変えました'));
+      const file = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': NAMES[k] + ' の画像を選ぶ', onchange: () => file.files[0] && putIcon(k, file.files[0]).then(done, say) });
+      return h('div', { class: 'iconrow ' + k }, tile, h('span', { class: 'n' }, NAMES[k]),
+        h('button', { class: 'btn small', type: 'button', onclick: () => file.click() }, '写真から'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => pasted().then((b) => putIcon(k, b)).then(done, say) }, '貼り付け'),
+        h('button', { class: 'btn small', type: 'button', onclick: () => putIcon(k, null).then(done, say) }, '元に戻す'), file);
+    });
+  }
+
   /* ---------- 画面 ---------- */
 
   const box = document.getElementById('app');
@@ -586,8 +661,22 @@ a.btn { text-decoration: none; }
   const setup = h('section');
   const cont = h('section', { class: 'half' });
   const list = h('section');
-  const shelf = h('section');
-  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, setup, cont, shelf, list);
+  const listHost = h('div', { id: 'listHost' }); // 下のタブとリストは list/app.js が入れる(読めないときは、全部がこの1画面に出る)
+  find.classList.add('findbar');
+  list.classList.add('words');
+  for (const e of [sites, clip, setup, cont]) e.classList.add('home');
+  box.append(h('header', { class: 'top' }, h('h1', null, 'ふたじまく'), ib('gear', '設定と使い方', () => openSheet())), find, sites, clip, setup, cont, listHost, list);
+  window.futaTab = (v) => {
+    tab = v;
+    box.dataset.tab = tab;
+    box.classList.add('tabbed');
+    document.documentElement.classList.add('tabbed');
+  };
+  // リストの「開く」から。サービスが決まっていなければ、前に使ったほう
+  window.futaOpen = (title, service) => {
+    const k = service || (store.get('last', 'netflix') === 'prime' ? 'prime' : 'netflix');
+    go(k, FIND[k](encodeURIComponent(title)));
+  };
 
   function paintSites() {
     const s = q.value.trim();
@@ -595,7 +684,7 @@ a.btn { text-decoration: none; }
     sites.replaceChildren(
       ...Object.keys(NAMES).map((k) =>
         h('button', { class: 'site ' + k, type: 'button', 'aria-label': NAMES[k] + (s ? 'で探す' : 'を開く'), onclick: () => go(k, s ? FIND[k](encodeURIComponent(s)) : port ? null : { youtube: YT, netflix: 'https://www.netflix.com/browse', prime: 'https://www.amazon.co.jp/gp/video/storefront' }[k]) },
-          h('span', { class: 'tile' }, k === 'youtube' ? icon('play', 24) : k === 'netflix' ? 'N' : 'P'),
+          h('span', { class: 'tile' }, mark(k, 24)),
           h('span', null, NAMES[k], h('small', null, s ? 'で探す' : '開く'))),
       ),
     );
@@ -648,35 +737,6 @@ a.btn { text-decoration: none; }
     const m = Math.max(1, Math.round((x.dur - x.t) / 60));
     return 'あと' + (m >= 60 ? Math.floor(m / 60) + '時間' + (m % 60 ? (m % 60) + '分' : '') : m + '分');
   };
-  // みるもののリストから、そのまま探して開く。Netflix・プライムで見ると、リストの側にも記録される
-  function paintShows() {
-    shelf.replaceChildren();
-    if (!shows.length || !key()) return;
-    const on = shows.filter((x) => x.status === 'watching');
-    const want = shows.filter((x) => x.status !== 'watching').sort((a, b) => (b.netflix || b.prime) - (a.netflix || a.prime));
-    const now = tab || (on.length ? 'watching' : 'want');
-    const xs = now === 'watching' ? on : want;
-    const pill = (k, label, n) => h('button', { class: 'pill' + (now === k ? ' on' : ''), type: 'button', 'aria-pressed': now === k ? 'true' : 'false', onclick: () => ((tab = k), (many = 6), paintShows()) }, label + ' ' + n);
-    const open = (x) => {
-      const last = store.get('last', 'netflix');
-      const k = x.netflix ? 'netflix' : x.prime ? 'prime' : last === 'prime' ? 'prime' : 'netflix';
-      go(k, FIND[k](encodeURIComponent(x.title)));
-    };
-    shelf.append(
-      h('h2', null, 'みるもの'),
-      h('div', { class: 'picks' }, pill('watching', '視聴中', on.length), pill('want', '気になる', want.length)),
-      h('div', { class: 'card' },
-        xs.slice(0, many).map((x) => {
-          const k = x.netflix ? 'netflix' : x.prime ? 'prime' : '';
-          return h('div', { class: 'go ' + k },
-            h('button', { type: 'button', onclick: () => open(x) },
-              h('span', { class: 'tile' }, k === 'netflix' ? 'N' : k === 'prime' ? 'P' : icon('search', 17)),
-              h('span', { class: 'tx' }, h('span', { class: 't' }, x.title), h('span', { class: 'p' }, h('span', null, x.note || (k ? '見放題' : 'Netflix で探す'))))));
-        }),
-        xs.length ? '' : h('div', { class: 'set' }, h('p', null, 'いまはありません')),
-        xs.length > many ? h('button', { class: 'more', type: 'button', onclick: () => ((many += 20), paintShows()) }, 'もっと見る') : ''),
-    );
-  }
   function paintWatch() {
     const xs = watching();
     cont.replaceChildren();
@@ -686,7 +746,7 @@ a.btn { text-decoration: none; }
       h('div', { class: 'card' }, xs.map((x) =>
         h('div', { class: 'go ' + x.service },
           h('button', { type: 'button', onclick: () => go(x.service, sceneUrl(x, x.service === 'youtube' ? x.t - 3 : 0)) },
-            h('span', { class: 'tile' }, x.service === 'youtube' ? icon('play', 19) : x.service === 'netflix' ? 'N' : 'P'),
+            h('span', { class: 'tile' }, mark(x.service, 19)),
             h('span', { class: 'tx' }, h('span', { class: 't' }, x.title || NAMES[x.service]), h('span', { class: 'p' }, h('span', null, x.part || ''), h('span', null, left(x))), h('span', { class: 'b', style: 'display:block' }, h('i', { style: 'width:' + Math.round((x.t / x.dur) * 100) + '%' })))),
           ib('close', '一覧から消す', () => {
             if (info) info.watch = info.watch.filter((y) => y.service !== x.service || y.video !== x.video);
@@ -781,13 +841,14 @@ a.btn { text-decoration: none; }
   }
   function paintWords() {
     list.replaceChildren();
+    box.classList.toggle('keyed', !!key());
     if (!key()) {
       list.append(h('h2', null, 'はじめに'), h('div', { class: 'card note' }, h('b', null, '合言葉を1回だけ入れてください'), '単語の意味・だれのセリフか・やさしい英語・日本語の字幕が無い動画の訳・表現の保存に使います。ほかのアプリと同じ合言葉です。', h('div', null, h('button', { class: 'btn main', type: 'button', onclick: login }, '合言葉を入れる'))));
       return;
     }
     const mine = words.filter((x) => !!x.known === known);
     const n = words.filter((x) => x.known).length;
-    list.className = mask ? 'mask' : '';
+    list.className = mask ? 'words mask' : 'words';
     list.append(
       h('h2', null, '保存した表現', h('span', null, String(words.length - n)),
         n || known ? h('button', { class: 'pill' + (known ? ' on' : ''), type: 'button', onclick: () => ((known = !known), (max = 30), paintWords()) }, '覚えた ' + n) : '',
@@ -802,7 +863,6 @@ a.btn { text-decoration: none; }
     paintSites();
     paintSetup();
     paintWatch();
-    paintShows();
     paintWords();
   }
 
@@ -820,15 +880,15 @@ a.btn { text-decoration: none; }
 
   /* ---------- 設定と使い方 ---------- */
 
-  // 明るさ。受け取れる新しいアプリ(返事に look が入る)ではアプリが、古いアプリとブラウザではこのページが覚える
-  const LIGHTS = { '': '自動', light: 'ライト', dark: 'ダーク' };
-  const light = () => (info && info.look ? info.look.replace('auto', '') : store.get('light', ''));
-  function pickLight(v) {
-    window.futaLight(v);
-    if (pc || !info || !info.look) store.set('light', v);
-    if (!info || !info.look) return;
-    info.look = v || 'auto';
-    native('look', { style: info.look }).catch(say);
+  // ホームの明るさ。字幕の画面とは別に、このページが覚える(最初はライト)
+  const LIGHTS = { light: 'ライト', dark: 'ダーク', auto: '自動' };
+  const SUBS = { auto: '自動', light: 'ライト', dark: '黒' };
+  const light = () => store.get('home', store.get('light', '') === 'dark' ? 'dark' : 'light');
+  const pickLight = (v) => (store.set('home', v), window.futaLight(v));
+  // 字幕の画面の明るさ(アプリが受け取れるときは、ここでも選べる。動画の画面の「設定」と同じもの)
+  function pickSub(v) {
+    info.look = v;
+    native('look', { style: v }).catch(say);
   }
   const SKINS = { '': 'オレンジ', mono: '白黒', forest: 'みどり', pink: 'ピンク', navy: '紺' };
   const skin = () => (document.documentElement.dataset.skin = store.get('skin', ''));
@@ -855,7 +915,7 @@ a.btn { text-decoration: none; }
     ['右の「調べる」「次へ」', '「調べる」は動画を止めて、その文の意味・熟語・文のつくり・例文を出します。「次へ」は次の文へ。'],
     ['字幕の一覧', '上の帯の横線の絵を押すと、右(たて向きでは下)に、いまの文と前後2行が出ます(「ぜんぶ」で全部)。行を押すとそこから流れ、長押しするとお気に入り(保存した表現)に入ります。'],
     ['速さ', '下の帯の右の「1.0×」を押すと、0.5〜1.5倍から選べます。'],
-    ['みるもの', 'ホームに「みるもの」のリストが出ます。Netflix・プライムで5分より長く見ると、「視聴中」や何話まで見たかが記録され、映画を最後まで見ると「見た」になります。リストに無い作品は、自動で足します。'],
+    ['下のタブ', '「見る」は続きからと視聴中、「探す」は作品の検索、「＋」は作品を足す、「気になる」はこれから見たい作品、「見た」は振り返りと保存した表現です。Netflix・プライムで5分より長く見ると、視聴中や何話まで見たかが記録され、映画を最後まで見ると「見た」になります。'],
     ['右の「日」', '上の「英だけ」にすると日本語が隠れます。「日」を押すと、その文だけ日本語が出ます。'],
     ['字幕の単語', '押すと止まって意味が出ます。となりの単語も続けて押すと、つなげて調べます(give → up)。☆で保存。'],
     ['字幕の下の線', '線が付いているのは、熟語や決まり文句です。押すと、まとめて意味が出ます。もう1回押すと、その単語だけ。'],
@@ -884,8 +944,11 @@ a.btn { text-decoration: none; }
       h('h2', null, '設定'),
       h('div', { class: 'card' },
         set('合言葉', h('p', null, key() ? '入っています。' : 'まだ入っていません。'), h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn small', type: 'button', onclick: () => login().then(openSheet) }, key() ? '入れ直す' : '入れる'))),
-        set('明るさ', opts(Object.entries(LIGHTS), light(), pickLight), info && fine(pc ? '動画を見ているときの設定や一覧にも効きます。' : info.look ? 'アプリ全体に効きます。' : 'この画面の明るさです。字幕の画面は、動画を見ているときの「設定」で選べます。')),
+        set('ホームの明るさ', opts(Object.entries(LIGHTS), light(), pickLight)),
+        set('字幕の画面の明るさ', info && info.look ? opts(Object.entries(SUBS), info.look, pickSub) : fine('動画を見ているときの「設定」で選べます。')),
+        set('サービスの絵', iconRows(), fine('Netflix などの四角に、好きな画像を貼れます。どの端末にも反映されます。')),
         set('色', opts(Object.entries(SKINS), store.get('skin', ''), (v) => (store.set('skin', v), skin()))),
+        key() && set('映画・ドラマのリスト', h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', onclick: () => (closeSheet(), (location.hash = '#/settings')) }, '控えを書き出す'))),
         info && set('プライム・ビデオの入口', opts([[false, 'amazon.co.jp'], [true, 'primevideo.com']], !!info.primeOther, (v) => {
           info.primeOther = v;
           native('prime', { other: v }).catch(say);
@@ -921,22 +984,8 @@ a.btn { text-decoration: none; }
       if (pc && /読み込み直/.test(e.message)) location.reload(); // 拡張機能が新しくなった・外された。受け口を作り直す
       return;
     }
-    // 新しいアプリでは、アプリの値が正。控えは持たない(字幕の画面のほうで変えると、次に開いた瞬間に前の色が見える)。
-    // 古いアプリで選んであった分(この画面の控えと、字幕の画面の設定 light)は、ここで1回だけ渡す
-    if (info.look) {
-      delete document.documentElement.dataset.old;
-      const was = info.prefs && info.prefs.light;
-      // パソコン版では、描く前に色が決まるように控えも持つ(窓ごと変わるアプリとちがい、返事が来るまで前の色が見える)。渡すのは、入れたあとの1回だけ
-      const own = store.get('pc', false) ? '' : store.get('light', '') || (was === 'light' || was === 'dark' ? was : '');
-      store.set('light', pc ? light() : '');
-      if (pc) store.set('pc', true);
-      if (was) {
-        info.prefs = { ...info.prefs, light: 'auto' };
-        if (was !== 'auto') native('prefs', { value: info.prefs }).catch(() => {});
-      }
-      if (own && info.look === 'auto') pickLight(own);
-      else window.futaLight(light());
-    }
+    // パソコン版の拡張機能は、前にホームで選んだ色の控えを残していることがある
+    if (pc) store.set('pc', true);
     // 合言葉の鍵は、アプリ(鍵の置き場)とこのページの両方で持ち、片方が消えても戻す
     if (info.key && !key()) window.Aikotoba.set(info.key);
     else if (key() && info.key !== key()) native('key', { value: key() }).catch(() => {});
@@ -951,8 +1000,6 @@ a.btn { text-decoration: none; }
       pull();
     }
   };
-  // 新しいアプリの明るさは窓ごと変わり、ここには端末の設定の変化として届く。字幕の画面で変えて戻ったとき、返事を待つ間に前の色を見せない
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => !pc && info && info.look && window.futaLight(''));
   skin();
   paint();
   window.futaShown().then(() => pc && info && checkOld()).catch(() => {});
@@ -962,5 +1009,6 @@ a.btn { text-decoration: none; }
   }
 })();
 </script>
+<script type="module" src="list/app.js"></script>
 </body>
 </html>

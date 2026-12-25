@@ -142,6 +142,15 @@ a.btn { text-decoration: none; }
 :root .akt-in { background: light-dark(#ffffff, #1f1c19); color: light-dark(#2b2620, #eee7dc); border-color: light-dark(#d8cfc2, #4a433b); }
 :root .akt-later { background: light-dark(#ece5da, #3a342e); color: light-dark(#4d453c, #ddd3c6); }
 :root .akt-err { color: light-dark(#b23a2a, #f08c78); }
-.picks { display: flex; gap: 8px; margin: 0 0 9px; }
-.more { display: block; width: 100%; min-height: 44px; font-size: 13.5px; font-weight: 700; color: var(--ink2); border-top: 1px solid var(--line); }
-.go .p span:only-child { margin-left: 0; }
+/* 下のタブ(list/app.js が読めたときだけ、画面を分ける) */
+body.noscroll { overflow: hidden; }
+.main.tabbed { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); }
+.main.tabbed:not([data-tab='watching']) > .home { display: none; }
+.main.tabbed.keyed > .findbar, .main.tabbed:not([data-tab='watching']):not([data-tab='works']) > .findbar { display: none; }
+.main.tabbed:not([data-tab='watched']) > .words { display: none; }
+.main.tabbed:not(.keyed)[data-tab='watching'] > .words { display: block; }
+.tabbed .toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 82px); }
+.tile img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
+.iconrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.iconrow .n { flex: 1; min-width: 70px; font-size: 14px; font-weight: 700; }
+.iconrow .tile { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
